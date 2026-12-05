@@ -1,7 +1,7 @@
 #+TITLE: HackAI Toronto · what the opening ceremony slides said
 #+DATE: 2026-12-05
 
-Read from seven photos of the slides ("HackAI 3.0 2026"), taken on Friday 2026-DECEMBER-04 between 23:08 and 23:18 Eastern. Where a slide differs from the Devpost rules, the slide is newer. The Wi-Fi password, the staff phone numbers and the QR codes on the slides are not in this repo.
+Read from seven photos of the slides ("HackAI 3.0 2026"), taken on Friday 2026-DECEMBER-04 between 23:08 and 23:18 Eastern. The section "What was said on stage" comes from a 20-minute audio recording of the same ceremony, summarized; the room audio was rough, so names and exact wording there are approximate. Where a slide differs from the Devpost rules, the slide is newer. The Wi-Fi password, the staff phone numbers and the QR codes on the slides are not in this repo.
 
 * What we're looking for (slide, word for word)
 "Build software or tool that enables you to reach people through those you already know. Pick who you want to reach, see who can introduce you, and get things to talk about to reach your end goal!"
@@ -46,6 +46,38 @@ Stanley and Stanley Studio.
 4. Keep the key private. It is pasted into the coding tools (the slide names Claude Code and Codex; part of the line was hidden).
 
 For this repo: the credits are an OpenRouter key, so model calls in the build can go through OpenRouter. The key lives in an untracked =.env= file and never in a commit.
+
+* What was said on stage
+** The challenge, by Stan's head of engineering (also a judge)
+- Stan's mission: "empower anyone to work for themselves". About 100,000 creators build a personal brand and a business on it.
+- The brief in one sentence: use AI to leverage real connections, so that creators or any users reach the goals they have.
+- It is ambiguous on purpose. "There is no right or wrong answer. I wanted to see what you can come up with."
+- Anyone can build anything with agents now; distribution is what is scarce. So how the build is documented matters in this hackathon, not only the solution.
+- He will be in the room early on Saturday and on Sunday.
+- Stanley has the detailed brief (demo length, what to expect); ask it.
+
+** Earlier editions
+At HackAI 2.0 the teams built agentic video editors. The winning team joined Stan and kept building; that product is Stanley Studio. It is free to use for the Build in Public videos.
+
+** Build in Public
+- A judge named Noah reviews it.
+- Views, likes and impressions do not count. What counts is the story: is it memorable, does it run from the start to the end.
+- Three posts at least; more is expected. Personal, with the ups and downs.
+- Available for content: the step-and-repeat wall, the prize cheques, a media team, and a podcast room where each team is interviewed.
+
+** The three tracks, as described
+- Best Design: UI and UX put together well; simple.
+- Most AI Native: how agents are used, including what runs behind the scenes, "like an evaluation loop".
+- Best For Creators: Stan is a creator-first company.
+
+** Demos
+Each team gives a 4-minute pitch and demo to the judges in its room on Sunday; the finalist selection is explained on the day.
+
+** Credits
+The #get-credits channel opened at 23:59 on Friday. The key gives the team 200 dollars of credits and is kept secret.
+
+** Side contest
+One private room goes to the team whose photo in front of it gets the most likes in an hour. One post per team, posted between 00:00 and 00:05 on Saturday.
 
 * On site
 Wi-Fi network "HackAI Toronto". Support staff by phone: Jay in the daytime, Araf and Jack overnight.

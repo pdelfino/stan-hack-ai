@@ -1,0 +1,47 @@
+#+TITLE: HackAI Toronto · ideas considered before the start
+#+DATE: 2026-12-05
+
+Planning from 2026-DECEMBER-03 and 04, before hacking began; the organizers allowed brainstorming before kickoff, and no code existed then. Nothing is picked yet.
+
+* Candidates
+| # | Idea | In one line |
+|---+------+-------------|
+| 1 | Two Hops | Everyone in a room scans a QR code, says what they need and who they can open doors to; AI finds intros through a second person, who approves with one tap |
+| 2 | Chef's Table | A card with a QR code on each dinner table; guests book the private chef, the host gets a credit |
+| 3 | Fan to Fan | Fans bring friends to a creator's meetup with personal links; AI matches fans who should meet |
+| 4 | We Met | Event photos matched by face (opt-in selfie) become warm intros between people who were truly together |
+| 5 | Tag Along | After a group workout each client gets their best photo, a caption and their own "first class free" link; the coach sees who brought whom |
+| 6 | Co-hosted events | AI pairs 2 or 3 creators with neighbouring audiences in one city and generates a joint event page |
+| 7 | MET (Human, Vouched) | People who met a creator in person vouch with a QR scan; the creator's page shows "Met in person by 214 people" and "3 people you know have met her" |
+
+Dropped: creator matchmaking from uploaded contacts (a "simple connector app", and other people's data without consent).
+
+* The two front-runners
+** Tag Along
+For coaches who run group sessions (bootcamps, run clubs, classes).
+1. The coach uploads photos from a session.
+2. Face matching finds each client, who opted in once with a selfie.
+3. Each client gets their best shot with the coach's brand, an AI-written caption and a personal link: "Train with me next Saturday, your first class is free".
+4. A friend taps and books; the client earns a reward.
+5. The coach's dashboard shows who brought whom as a live tree.
+
+Small version: one coach, one session, photos to cards to link to booking to tree. No payments, no app, a web page.
+Live demo: photograph the judges, each gets a card on their phone, one books through another's link, the tree grows on screen.
+
+** MET
+Word of mouth with proof: "You trust a coach because your friend trained with her. We make that visible."
+- Vouch: one phone shows a QR code, the other scans it; the server checks same place and time (within 2 minutes).
+- Profile and badge: "Met in person by 37 people, in 3 cities, latest Dec 5, Toronto", embeddable in a creator's store.
+- Trust path: "Vouched by 3 people you've met".
+- AI: flags fake rings (accounts that only vouch for each other, created in the same hour) and explains why in plain words.
+
+Live demo: the hackers vouch for each other over the weekend; on stage each judge scans one and sees how many verified people they are one hop from; a ring of bot accounts is flagged live.
+Risks: faking can be reduced but not removed, and the pitch says so; location is used only to check the meeting, then discarded; the theme fit depends on framing it as word of mouth, not as proof of human.
+
+* Stack considered for either
+Next.js, Supabase (realtime for the live screen), the Claude API. Phone browser only.
+
+* Open decisions
+1. Which idea.
+2. Solo or a team of up to 3.
+3. A real coach, run club or creator who would use it on the Monday after.

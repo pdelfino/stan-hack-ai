@@ -1,0 +1,35 @@
+#+TITLE: HackAI Toronto · what the organizers said by email
+#+DATE: 2026-12-05
+
+The facts from each organizer email, in order, with the key sentences quoted. Times are Eastern. Personal threads (attendance confirmation, travel) and invite links (Discord, Luma ticket, Stanley) are not in this repo.
+
+* 2026-NOVEMBER-23 · "The time is ticking..." (Jay Chopra, to all applicants, via Luma)
+- Applications closed that night at 23:59; acceptances rolled out after.
+- Teams are encouraged: "Some of the best builds we've seen at previous hackathons have come from teams who bring different skill sets, ideas, and perspectives together."
+- "This is our final hackathon of 2026."
+- Stanley, Stan's assistant, answers questions about the hackathon by text.
+
+* 2026-NOVEMBER-24 · "Congratulations, you were accepted for HackAI" (Jay Chopra)
+- "We received over 850 applications and accepted fewer than 9% of applicants."
+- 2026-DECEMBER-04 to 06 at Stan HQ, 100 Queens Quay E, Suite 1705, Toronto.
+- Who is in the room: "fellow builders, judges from YC- and a16z-backed companies, and content creators with audiences of 200K+".
+- Stan makes a custom video of each participant's weekend, "documenting what you build".
+- The start rule, in their words: "Project work must begin when hacking officially starts. We'll verify when teams started their projects, and starting before the official kickoff will result in automatic disqualification."
+- A waiver and consent form is mandatory before attending.
+- Links given: the event site (https://hackai.ca/), Devpost for rules and submissions (https://hackai-toronto.devpost.com/), the Discord, and two Stanley pages (find teammates, ask about the weekend).
+
+* 2026-NOVEMBER-26 · Luma event update (Stan Events)
+- The end time moved from Sunday 15:00 to Sunday 20:00.
+
+* 2026-DECEMBER-01 · "HackAI Prizes and Weekend Tips" (Jay Chopra, via Luma)
+- Updated prize tracks: Best Design CAD 1,000, Best for Creators CAD 1,000, "New: Most AI Native: $1,000 CAD". Best For Community, listed in the Devpost rules, is not in this email.
+- Build in Public: posts about the experience, "including your arrival and planning", "can count toward the Build in Public award, which is optional for teams to enter". Stan's media team films too.
+- "Plan ahead, build at kickoff: You can brainstorm and plan before arriving, but don't start working on your project until hacking officially begins."
+- Teammates: ask in Discord or use Stanley.
+- Bring a sleeping bag and a pillow.
+- "We'll share any remaining announcements in Discord."
+
+* 2026-DECEMBER-04 · "HackAI is starting TONIGHT!" (Jack and Jay, via Luma)
+- Join the Discord through an application the team approves; event updates go there all weekend.
+- Arrive at 20:00, "preferably later than earlier". 100 Queens Quay East, Floor 17.
+- Running late: tell the team in Discord.

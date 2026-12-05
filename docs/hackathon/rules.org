@@ -1,0 +1,137 @@
+#+TITLE: HackAI Toronto · the Official Rules, as published on Devpost
+#+DATE: 2026-11-25
+
+Source: https://hackai-toronto.devpost.com/rules, copied on 2026-NOVEMBER-25. The Devpost page is the authority; check it for changes announced during the event. The organizer phone number in the Code of Conduct is left out here; it is on the Devpost page.
+
+* Waiver and Consent Form
+Complete it now: https://forms.gle/VJb3Q1KuGMRK6gLv8. Every attendee must complete Stan's online waiver and consent form before check-in on Fri Dec 4, 2026. If you are under 18, a parent or legal guardian completes it for you. No completed form, no entry.
+
+* Sponsor
+HackAI Toronto (the "Hackathon") is run by Stan Technology Inc. ("Stan"), 100 Queens Quay East, Toronto, Ontario. Devpost hosts the submission page but is not a sponsor. By registering or taking part, you agree to these Official Rules and to Stan's decisions, which are final.
+
+* Dates
+All times are Eastern Time.
+
+- Applications close: Mon Nov 23, 2026
+- Doors open: Fri Dec 4, 2026, 7:00pm
+- Opening ceremony: Fri Dec 4, 10:00pm
+- Hacking starts: midnight on Fri Dec 4 (12:00am Sat Dec 5)
+- Submissions close: Sun Dec 6, 5:00pm
+- Demos: Sun Dec 6, 5:30pm to 7:00pm
+- Finalist pitches: Sun Dec 6, 7:30pm to 8:00pm
+- Winners announced: Sun Dec 6, at the closing ceremony, 8:30pm to 9:00pm
+
+Stan's clock is the official clock for the Hackathon.
+
+* Eligibility
+- Open to accepted applicants only. Apply on Luma (https://luma.com/hackaistan). Once accepted, register on Devpost with the same email you used on Luma. Devpost's own terms also apply to your Devpost account and submission.
+- You must live in Canada or the United States.
+- You must be 17 or older on Dec 4, 2026. If you are under 18, a parent or legal guardian must complete Stan's online waiver and consent form (https://forms.gle/VJb3Q1KuGMRK6gLv8) before you can check in. No completed form, no entry.
+- Enter solo or as a team of up to 3. Every team member must be an accepted applicant, and each person can only be on one team.
+- This is an in-person event. You must be at the Stan office (100 Queens Quay East, Toronto) to take part, present and win.
+- Not eligible to win prizes: employees and contractors of Stan and its affiliates, members of their immediate families and households, and the judges.
+- Stan may check eligibility at any time and may disqualify anyone who does not meet these rules.
+
+* Project and Submission Requirements
+** Your project
+- New projects only. All work starts after hacking begins at midnight on Fri Dec 4. Projects started before that are not eligible.
+- It has to fit the theme: "Make a software or tool that enables you to reach people through those you already know." We're looking for creative solutions, not simple connector apps. We want to see people leverage IRL opportunities in any niche!
+- Projects are judged on a live demo, so build something that runs.
+- Any language, framework, platform, API or AI tool is fine, including projects built mostly or entirely with AI tools. List everything you used in "Built with". You are responsible for what your tools produce, and the midnight start applies to AI-generated code too.
+- Stan staff and judges can answer questions, but they do not write code or build for teams. Anything Stan provides, such as data, credits, tools or APIs, stays Stan's and is for use in the Hackathon only.
+- One project per team. Teams are locked once they submit.
+
+** Your submission (on Devpost by Sun Dec 6, 5:00pm ET)
+- A project name and short description
+- A horizontal video explaining the project and showing it working, 2 minutes max, on YouTube (unlisted is fine), Instagram, LinkedIn or X
+- A link to a public GitHub repo
+- Your stack and tools, in "Built with"
+
+Late or incomplete submissions will not be judged. Every team that submits presents live: 4 minutes with the judges in its room. The six finalists then get 4 minutes each in front of the final judges.
+
+** What you promise us
+By submitting, you confirm that:
+
+- Your project is your team's own work, made during the Hackathon
+- You have the right to use all code, data, content, APIs and AI tools in it, and you follow their licenses and terms
+- Your project does not infringe anyone's intellectual property, privacy or other rights, and does not use personal data without permission
+- Your project contains no malware and nothing unlawful, harmful or offensive
+
+Stan may disqualify any project that breaks these rules.
+
+* Judging
+This is a contest of skill. Winners are chosen by judges, not by chance. Judges score every project on:
+
+- Works live (35%)
+- Fits the theme (30%)
+- Keeps going (20%): could continue working on this Monday
+- Simplicity and creativity/design (15%)
+
+Each team demos to the judges in its room. Six finalists then pitch to a final set of judges in front of everyone, who deliberate and pick the winners. If there is a tie, the team with the higher "Works live" score wins. Judges' decisions are final. Stan does not have to award a prize if there are not enough eligible submissions.
+
+* Prizes
+| Prize | Amount |
+|-------+--------|
+| 1st place | $15,000 CAD |
+| Build-In-Public | $5,000 CAD |
+| Best Design | $1,000 CAD |
+| Best For Creators | $1,000 CAD |
+| Best For Community | $1,000 CAD |
+
+The Build-In-Public prize goes to the team that best documents and shares its build in public during the Hackathon, as judged by Stan. The team's final post has to be published before judging starts at 5:30pm on Sun Dec 6. The Best Design, Best For Creators and Best For Community awards each go to the project Stan judges strongest in that category. Stan may change the prizes before the Hackathon starts, for example to add a prize or change an amount. Any change will be posted on the Devpost page and in these Official Rules.
+
+** How prizes are paid
+- Prizes are paid in Canadian dollars by bank transfer, within 60 days after Stan receives all required forms.
+- Team prizes are split equally among team members, unless every team member tells Stan in writing how they want it split.
+- Each winner must sign a winner declaration and fill out any tax and payment forms Stan asks for. A winner who does not return them within 30 days of being asked forfeits the prize.
+- Winners are responsible for any taxes on their prize. Stan may withhold or report amounts where the law requires it.
+- Prizes for a winner under 18 are paid to their parent or legal guardian, who signs the forms on their behalf.
+- Prizes cannot be transferred or exchanged. Stan may substitute a prize of equal or greater value if it needs to.
+- Winning a prize is not an offer of employment, and taking part does not create any employment or contractor relationship with Stan.
+
+* Credits and Travel
+- Every team gets AI tool and API credits starting at $200 CAD. Credits are subject to the provider's own terms.
+- Accepted builders travelling in from outside Ontario who chose Yes to the travel question on their Luma application can get up to $200 CAD back on their flight, train or bus ticket. Send the receipt to Stan by Dec 31, 2026.
+- Credits and travel reimbursements are not prizes and have no cash value beyond what is stated here.
+
+* Your Work and Your Ideas
+- You own what you build. Stan does not take ownership of your project. You keep all rights in it, subject to the licenses below.
+- Evaluation license. By submitting, you let Stan and the judges access, run, copy and review your project, repo and demo for judging, verifying eligibility, and talking with you about it. Nothing more.
+- Promotion license. By submitting, you give Stan a free, worldwide, non-exclusive license to use your project's name, video, description, screenshots and team names to promote HackAI Toronto and Stan, in any media, for as long as Stan likes. You waive any moral rights in that material to the extent needed for this use.
+- First look for winning projects. If your team wins a prize and, within 12 months after the Hackathon, you want to sell your project or give anyone an exclusive license to it, you agree to tell Stan first and to negotiate with Stan in good faith for 60 days before closing with anyone else. Neither side has to reach a deal. This does not stop you from keeping building, open-sourcing your project, or taking a job anywhere.
+- No confidentiality. Your submission, repo and demo are public. Do not include anything you want to keep secret.
+- Stan builds things too. Stan, other teams and other companies may already be working on, or later build, products similar to yours. Taking part does not limit what Stan can build, and Stan owes you nothing if it builds something similar on its own.
+
+* Filming and Photos
+Stan is filming and photographing the whole weekend. Every attendee completes Stan's online waiver and consent form (https://forms.gle/VJb3Q1KuGMRK6gLv8) before check-in. For anyone under 18, a parent or legal guardian completes it on their behalf. That form lets Stan use photos, video and audio of you, and your name, to promote HackAI Toronto and Stan, without payment. If the form is not completed before check-in, you cannot attend.
+
+* Code of Conduct
+All attendees, volunteers and staff at HackAI Toronto have to agree to this code of conduct. Organisers will enforce it throughout the event. We expect everyone's cooperation to keep the event safe for everybody.
+
+Our hackathon is dedicated to providing a safe and comfortable environment and harassment-free experience for everyone, regardless of gender, gender identity and expression, age, sexual orientation, disability, physical appearance, body size, race, ethnicity, nationality, religion, political views, previous hackathon attendance or lack of, computing experience or lack of, and chosen programming language or tech stack.
+
+We do not tolerate harassment of hackathon participants in any form. Sexual language and imagery is not appropriate at any hackathon venue, including hacks, talks, presentations, or demos, any parties associated with the hackathon, social media, and any other online media.
+
+Harassment includes offensive verbal comments related to gender, gender identity and expression, age, sexual orientation, disability, physical appearance, body size, race, ethnicity, nationality, religion or political views, sexual images in public spaces, deliberate intimidation, stalking, following, photography or audio/video recording against reasonable consent, sustained disruption of talks or other events, inappropriate physical contact, and unwelcome sexual attention.
+
+Photography is encouraged, and Stan will be filming all weekend. Do not take photos or video where people expect privacy, such as bathrooms or where participants are sleeping.
+
+Participants asked to stop any harassing behavior are expected to comply immediately. The projects built at HackAI Toronto are subject to this policy too.
+
+If you are being harassed, see someone else being harassed, or have any other concerns, tell any Stan staff member right away, or contact Jay Chopra. Staff can help you contact local security or police, walk you where you need to go, and make sure you feel safe for the rest of the weekend.
+
+If a participant harasses anyone, organisers may take any action they think is appropriate, including a warning, removal from the event and loss of prize eligibility, or reporting it to the police. These rules apply at the venue and at any HackAI Toronto social events. Breaking this Code of Conduct, or the instructions Stan staff give on site, including overnight, can lead to removal from the event and loss of prize eligibility.
+
+Based on the Hack Code of Conduct (https://hackcodeofconduct.org/).
+
+* Release, Liability and General Terms
+- Release. To the extent the law allows, you release Stan, its affiliates, Devpost, and their officers, employees and agents from any claim for injury, loss or damage that comes from taking part in the Hackathon or from any prize.
+- Limit on liability. Stan is not responsible for lost, late or corrupted submissions, technical failures, or problems with third-party tools, platforms or credits.
+- Indemnity. You agree to cover Stan's losses if a claim is made because your project breaks these rules or someone else's rights.
+- Disqualification. Stan may disqualify anyone who cheats, breaks these rules or the Code of Conduct, or interferes with the Hackathon.
+- Cancellation. If something outside Stan's control stops the Hackathon from running fairly, Stan may change, pause or cancel it, and award prizes among eligible submissions received before that point.
+- Privacy. Stan uses your personal information to run the Hackathon, pay prizes, promote the event, and contact you about opportunities at Stan, as described in Stan's privacy policy posted on stan.store.
+- Governing law. These rules are governed by the laws of Ontario and the federal laws of Canada that apply there. Any dispute goes to the courts of Toronto, Ontario.
+- Changes. Stan may change these Official Rules, the schedule, the judging process or the prizes where it is reasonably necessary to run the Hackathon fairly and safely, including during the event (for example, a venue or technical problem, a safety concern, a tie, or a change in the number of teams). Any change will be announced to all participants at the same time, on site and on the Devpost page, and applies from the time it is announced.
+- Questions. Email jay.chopra@stanwith.me.
+

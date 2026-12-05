@@ -5,7 +5,7 @@ A project for HackAI Toronto, the hackathon hosted by Stan at its Toronto office
 Theme: "Make a software or tool that enables you to reach people through those you already know."
 
 * Status
-No code yet. The idea is not picked; see [[file:docs/hackathon/ideas.org][ideas.org]].
+No code yet. The idea is not picked: three options, one recommended, are on issue #1; the candidates are in [[file:docs/hackathon/ideas.org][ideas.org]].
 
 * Hackathon context
 | File | What |

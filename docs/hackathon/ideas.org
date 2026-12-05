@@ -1,7 +1,7 @@
 #+TITLE: HackAI Toronto · ideas considered before the start
 #+DATE: 2026-12-05
 
-Planning from 2026-DECEMBER-03 and 04, before hacking began; the organizers allowed brainstorming before kickoff, and no code existed then. Nothing is picked yet.
+Planning from 2026-DECEMBER-03 and 04, before hacking began (the organizers allowed brainstorming before kickoff, and no code existed then), plus one idea added on Saturday 2026-DECEMBER-05 after the opening ceremony. The options and the pick are on issue #1.
 
 * Candidates
 | # | Idea | In one line |
@@ -13,10 +13,24 @@ Planning from 2026-DECEMBER-03 and 04, before hacking began; the organizers allo
 | 5 | Tag Along | After a group workout each client gets their best photo, a caption and their own "first class free" link; the coach sees who brought whom |
 | 6 | Co-hosted events | AI pairs 2 or 3 creators with neighbouring audiences in one city and generates a joint event page |
 | 7 | MET (Human, Vouched) | People who met a creator in person vouch with a QR scan; the creator's page shows "Met in person by 214 people" and "3 people you know have met her" |
+| 8 | Ask Around | You post one ask ("I want to reach X"); the people who already know you tap once if they can open that door; an agent checks the answers, ranks them and writes the introduction |
 
 Dropped: creator matchmaking from uploaded contacts (a "simple connector app", and other people's data without consent).
 
-* The two front-runners
+* What already exists (checked 2026-DECEMBER-05)
+The slide's three steps are sold as products today. Happenstance connects a person's Gmail, LinkedIn, X and calendar, finds who knows the person named, shows the path and drafts the ask. Village and The Swarm do the same from public work and school records. Boardy is an AI reached by phone that makes introductions. These read an inbox or a contact list. That is the likely meaning of "not simple connector apps", and under the personal-data rule a weekend project cannot load other people's contacts anyway.
+
+* Ask Around (added 2026-DECEMBER-05)
+1. The owner writes the ask in one line. The agent sharpens it: who exactly, why, what the helper has to do. A checker rejects a vague ask and it tries again.
+2. The owner gets a link, a QR code and ready posts for the channels they already use.
+3. People who know the owner open the link: "That's me", "I know someone", "Not me, but I will pass it on", and one line on how they know the person. No account.
+4. The agent scores each answer (strong, weak, noise) and gives its reason.
+5. For the best answers it writes three things to talk about and a short note the helper can forward. Each talking point must quote words from the ask or the answer; code checks it.
+6. The ask shows its state: asked, hands raised, intro sent, met.
+
+Nobody uploads contacts: every fact comes from the person it is about. The scorer is measured against answers labelled by hand, and the number goes in the README.
+
+* The two earlier front-runners
 ** Tag Along
 For coaches who run group sessions (bootcamps, run clubs, classes).
 1. The coach uploads photos from a session.

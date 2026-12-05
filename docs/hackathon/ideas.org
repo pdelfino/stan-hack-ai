@@ -41,6 +41,9 @@ Risks: faking can be reduced but not removed, and the pitch says so; location is
 * Stack considered for either
 Next.js, Supabase (realtime for the live screen), the Claude API. Phone browser only.
 
+* What the opening ceremony changes
+The slide spells the theme out as three steps: "Pick who you want to reach, see who can introduce you, and get things to talk about." Two Hops follows those steps directly. Tag Along and MET reach people through those you know, but neither starts from a chosen target or produces talking points; each would need that added, or a clear argument for why it fits.
+
 * Open decisions
 1. Which idea.
 2. Solo or a team of up to 3.

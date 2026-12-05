@@ -13,11 +13,13 @@ No code yet. The idea is not picked; see [[file:docs/hackathon/ideas.org][ideas.
 | [[file:docs/hackathon/brief.org][docs/hackathon/brief.org]] | Theme, judging, schedule, prizes, submission, constraints, on one page |
 | [[file:docs/hackathon/rules.org][docs/hackathon/rules.org]] | The Official Rules from Devpost, word for word |
 | [[file:docs/hackathon/organizer-emails.org][docs/hackathon/organizer-emails.org]] | What the organizers said by email, in order |
+| [[file:docs/hackathon/opening-ceremony.org][docs/hackathon/opening-ceremony.org]] | What the opening ceremony slides said: the sharper theme, the earlier deadline, the credits |
 | [[file:docs/hackathon/ideas.org][docs/hackathon/ideas.org]] | Ideas considered before the start |
 
-* Due Sunday 2026-DECEMBER-06, 17:00 Eastern
+* Due Sunday 2026-DECEMBER-06, 16:00 Eastern
+The opening ceremony slide moved the deadline one hour earlier than the 17:00 in the Devpost rules.
 - [ ] Project name and short description on Devpost
 - [ ] Horizontal video, 2 minutes at most
 - [ ] This repo made public
 - [ ] "Built with" lists the stack and every tool
-- [ ] Build-In-Public final post up before 17:30 (optional track)
+- [ ] Build-In-Public final post up before judging starts at 16:30 (optional track)

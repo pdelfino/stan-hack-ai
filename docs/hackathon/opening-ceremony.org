@@ -1,0 +1,51 @@
+#+TITLE: HackAI Toronto · what the opening ceremony slides said
+#+DATE: 2026-12-05
+
+Read from seven photos of the slides ("HackAI 3.0 2026"), taken on Friday 2026-DECEMBER-04 between 23:08 and 23:18 Eastern. Where a slide differs from the Devpost rules, the slide is newer. The Wi-Fi password, the staff phone numbers and the QR codes on the slides are not in this repo.
+
+* What we're looking for (slide, word for word)
+"Build software or tool that enables you to reach people through those you already know. Pick who you want to reach, see who can introduce you, and get things to talk about to reach your end goal!"
+
+The second sentence is new. It names three steps: pick a target, see who can introduce you, get things to talk about.
+
+"More info? Message your Stanley!!" (a QR code to Stanley, Stan's assistant).
+
+* Judging (slide, word for word)
+"Room based judging: your team pitches to a panel who score on functionality, creativity, and requirements. Finalists advance to a final set of judges in front of everyone, where after pitches are over, they deliberate and choose winners."
+
+* Schedule on the slide (Eastern)
+| When | What |
+|------+------|
+| Fri 2026-DECEMBER-04 19:00 to 20:00 | Reception: "Start mingling and form groups!", food available |
+| Fri 23:00 | Opening ceremony |
+| Sat 2026-DECEMBER-05 00:00 | "MIDNIGHT!", hacking starts |
+| Sat 12:00 | Lunch |
+| Sat 18:00 | Dinner |
+| Sun 2026-DECEMBER-06 12:00 | Lunch |
+| Sun 16:00 | *Submission deadline* |
+| Sun 16:30 to 18:00 | Judging and dinner: "4 minutes demo" to the room judges |
+| Sun 18:30 (end time hidden in the photo) | Finalist pitches: "4 minutes demo" to the final judges |
+| Sun (start hidden, ends at half past) | Closing ceremony |
+
+The slide puts everything on Sunday one hour earlier than the Devpost rules (submission 17:00, demos 17:30, pitches 19:30, winners 20:30). The presenter stood in front of the last two rows, so those times are partly unread.
+
+* Prizes on the slide (CAD)
+- First Place: 15,000.
+- Build in Public: 5,000. "Share your build's story, start to finish, through posts or videos on your most-used platform. Publish your final post before judging starts."
+- Tracks, 3 x 1,000: Best Design, Most AI Native, Best For Creators.
+
+Best For Community, in the Devpost rules, is not on the slide.
+
+* Stan's products named on stage
+Stanley and Stanley Studio.
+
+* How to claim the AI tool credits (slide)
+1. Join the Discord: scan the QR code on the back of the badge and join the HackAI Toronto Discord, one person per team. React with the check mark in #rules to get the Hacker role.
+2. Make the team: in #get-credits, type =/team= and give the team a name. "Solo is fine!" This makes the team channel. In the team channel, type =/add= to invite teammates so they have the key too.
+3. Get the key: in the team channel, type =/credits=. "The reply shows your team's OpenRouter key, how much is left and how to use it."
+4. Keep the key private. It is pasted into the coding tools (the slide names Claude Code and Codex; part of the line was hidden).
+
+For this repo: the credits are an OpenRouter key, so model calls in the build can go through OpenRouter. The key lives in an untracked =.env= file and never in a commit.
+
+* On site
+Wi-Fi network "HackAI Toronto". Support staff by phone: Jay in the daytime, Araf and Jack overnight.

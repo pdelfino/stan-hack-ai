@@ -1,13 +1,15 @@
 #+TITLE: HackAI Toronto (Stan) · the brief
 #+DATE: 2026-12-05
 
-Everything the build has to respect, on one page. Word-for-word rules: [[file:rules.org][rules.org]]. What the organizers added by email: [[file:organizer-emails.org][organizer-emails.org]]. Ideas considered before the start: [[file:ideas.org][ideas.org]]. Times are Eastern.
+Everything the build has to respect, on one page. Word-for-word rules: [[file:rules.org][rules.org]]. What the organizers added by email: [[file:organizer-emails.org][organizer-emails.org]]. What the opening ceremony slides said: [[file:opening-ceremony.org][opening-ceremony.org]]. Ideas considered before the start: [[file:ideas.org][ideas.org]]. Times are Eastern.
 
 * The event
 Host: Stan Technology Inc. ("Stan"), a platform where creators sell to their audience. In person only, Stan HQ, 100 Queens Quay East, floor 17, Toronto, Friday 2026-DECEMBER-04 to Sunday 2026-DECEMBER-06. Over 850 applications, fewer than 9% accepted.
 
 * Theme
 "Make a software or tool that enables you to reach people through those you already know." And: "We're looking for creative solutions, not simple connector apps. We want to see people leverage IRL opportunities in any niche!"
+
+The opening ceremony slide added: "Pick who you want to reach, see who can introduce you, and get things to talk about to reach your end goal!"
 
 * Judging
 | Criterion | Weight |
@@ -17,18 +19,20 @@ Host: Stan Technology Inc. ("Stan"), a platform where creators sell to their aud
 | Keeps going ("could continue working on this Monday") | 20% |
 | Simplicity and creativity/design | 15% |
 
-A tie goes to the higher "Works live" score. Every team demos live for 4 minutes in its room; six finalists pitch 4 minutes each in front of everyone.
+The opening slide says the room panel scores "on functionality, creativity, and requirements". A tie goes to the higher "Works live" score. Every team demos live for 4 minutes in its room; six finalists pitch 4 minutes each in front of everyone.
 
 * Schedule
+From the opening ceremony slide, which is one hour earlier on Sunday than the Devpost rules. Work to the slide.
+
 | When | What |
 |------+------|
 | Sat 2026-DECEMBER-05 00:00 | Hacking starts |
-| Sun 2026-DECEMBER-06 17:00 | Submissions close on Devpost |
-| Sun 17:30 | Build-In-Public final post must be up; demos until 19:00 |
-| Sun 19:30 to 20:00 | Finalist pitches |
-| Sun 20:30 to 21:00 | Winners announced |
+| Sun 2026-DECEMBER-06 16:00 | Submissions close on Devpost (rules: 17:00) |
+| Sun 16:30 to 18:00 | Room judging; the Build-In-Public final post must be up before it starts |
+| Sun 18:30 | Finalist pitches |
+| Sun evening | Closing ceremony, winners |
 
-* Submission (Devpost, by Sunday 17:00; late or incomplete is not judged)
+* Submission (Devpost, by Sunday 16:00; late or incomplete is not judged)
 - A project name and a short description.
 - A horizontal video, 2 minutes at most, explaining the project and showing it working (YouTube unlisted, Instagram, LinkedIn or X).
 - A link to a public GitHub repo (this one).
@@ -41,16 +45,16 @@ A tie goes to the higher "Works live" score. Every team demos live for 4 minutes
 | Build-In-Public (best public documentation of the build) | 5,000 |
 | Best Design | 1,000 |
 | Best For Creators | 1,000 |
-| Best For Community (Devpost rules) or Most AI Native (email of 2026-DECEMBER-01) | 1,000 |
+| Most AI Native | 1,000 |
 
-The third CAD 1,000 track differs between the rules and the email; confirm on site or in Discord. Every team also gets AI tool and API credits from CAD 200.
+The three CAD 1,000 tracks are as shown at the opening ceremony; the Devpost rules still list Best For Community in place of Most AI Native. Every team also gets AI tool and API credits from CAD 200, handed out as an OpenRouter key through the Discord (steps in [[file:opening-ceremony.org][opening-ceremony.org]]).
 
 * Constraints on the build
 - New work only: all code, AI-generated code included, starts after 00:00 on Saturday 2026-DECEMBER-05. Stan verifies start times; an early start is disqualification. This repo was created on Saturday morning.
 - Solo or a team of up to 3; every member an accepted applicant; one project per team; teams lock at submission.
 - Any language, framework, API or AI tool is allowed, and all of them are listed in "Built with".
 - No personal data without permission; nothing that infringes privacy or intellectual property. Consent screens come first in anything that touches faces, contacts or location.
-- Nothing is confidential: the submission, the repo and the demo are public. No secrets and no private data in this repo.
+- Nothing is confidential: the submission, the repo and the demo are public. No secrets and no private data in this repo; the OpenRouter key stays in an untracked =.env= file.
 - It is judged on a live demo, so it has to run.
 
 * Who owns the work

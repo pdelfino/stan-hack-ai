@@ -165,6 +165,22 @@ describe("GET /link/:code on a device that has an account", () => {
     expect(await everyRow(app)).toEqual(before);
   });
 
+  it("takes two accounts with the same name for two accounts", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana Souza" });
+    const namesake = await app.addPerson({ name: "Ana Souza" });
+    const code = await shownCode(app, ana.cookie);
+    const html = await (await app.request(`/link/${code}`, { as: namesake.cookie })).text();
+    expect(html).not.toContain(esc(SAME_ACCOUNT_LINE));
+    expect(html).toContain(esc(stopUsingLine("Ana Souza")));
+    const ticket = await verifyCode(TEST_SECRET, ticketFrom(html), {
+      kind: "link_ticket",
+      now: app.clock.now,
+      maxAgeSeconds: TICKET_MAX_AGE_SECONDS,
+    });
+    expect(ticket.ok && ticket.personId).toBe(ana.person.id);
+  });
+
   it("escapes both names", async () => {
     const app = await makeApp();
     const ana = await app.addPerson({ name: '<script>alert("a")</script>' });

@@ -541,6 +541,19 @@ describe("the device that presses the button", () => {
     expect(await app.db.all("SELECT id FROM people")).toHaveLength(2);
   });
 
+  it("holds an account with the same name: it is another account, and it gets the key", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana Souza" });
+    const namesake = await app.addPerson({ name: "Ana Souza" });
+    const ticket = await ticketFor(app, ana.cookie, namesake.cookie);
+
+    const res = await app.request("/link", { as: namesake.cookie, form: { ticket } });
+    expect(res.status).toBe(303);
+    expect((await personOf(app, cookieFrom(res) as string))?.id).toBe(ana.person.id);
+    expect((await keysOf(app)).map((row) => row.person_id)).toEqual([ana.person.id]);
+    expect((await personOf(app, namesake.cookie))?.id).toBe(namesake.person.id);
+  });
+
   it("sends an unknown cookie: it is treated as a device with no account", async () => {
     const app = await makeApp();
     const ana = await app.addPerson({ name: "Ana" });

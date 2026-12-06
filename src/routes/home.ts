@@ -53,10 +53,17 @@ export const about: Handler = (_req, ctx) => {
 <p>It does not say a person is honest or who they claim to be. It says they were met.</p>
 <p>It does not prove one account per person. The host at the door is the check: one body, one account.</p>
 <p>Someone inside the event can still pass a code to a person outside. The code read aloud and the host make that harder, not impossible.</p>
-<p>An account is one browser. Clear the browser and the account is gone. There is no recovery yet.</p>
+<p>An account lives in the browsers it was linked on. Clear them all and the account is gone. There is no recovery yet.</p>
+<p>A distance next to a stamp is what the two phones reported. A changed app could report a false one. A stamp never depends on it.</p>
 </section>
 <section class="stack"><h2>What we keep</h2>
-<p>A name, an optional link, and who confirmed whom at which event. No photo, no audio, no location, no contact list.</p>
+<p>A name, up to two links you give us, who came in at which event's door, and who confirmed whom there, with the times. For a host, the events they open: a title and a city.</p>
+<p>The sentence you write about a meeting, if you write one, and the note made from it. To draft that note, the sentence goes to a model at another company, with the two names, the event, the city and the date.</p>
+<p>Each time a friend link is opened or its button is pressed, with the time. Not by whom.</p>
+<p>A flag on an account, when a host puts it under review after the detector marked it.</p>
+<p>From the iPhone app: the random token a phone sends so the other phone can find it by radio, and how far apart the two phones measured each other.</p>
+<p>No photo, no audio, no location, no contact list. The key in your browser is kept only as a hash.</p>
+<p>Our host, Cloudflare, keeps logs of requests for a short time, as any web host does.</p>
 </section>
 <section class="stack"><h2>Why the name</h2>
 <p>${APP_NAME} would not believe until he saw for himself. Online, that is a good habit again.</p>

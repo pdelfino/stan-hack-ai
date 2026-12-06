@@ -84,6 +84,39 @@ describe("GET /about", () => {
     expect(html).toContain("No photo, no audio, no location, no contact list.");
     expect(html).toContain(`${APP_NAME} would not believe until he saw for himself.`);
   });
+
+  it("says what we keep in seven paragraphs, in order, between the headings What we keep and Why the name", async () => {
+    const app = await makeApp();
+    const html = await (await app.request("/about")).text();
+    const keep = html.slice(html.indexOf("<h2>What we keep</h2>"), html.indexOf("<h2>Why the name</h2>"));
+    const paragraphs = [
+      "A name, up to two links you give us, who came in at which event's door, and who confirmed whom there, with the times. For a host, the events they open: a title and a city.",
+      "The sentence you write about a meeting, if you write one, and the note made from it. To draft that note, the sentence goes to a model at another company, with the two names, the event, the city and the date.",
+      "Each time a friend link is opened or its button is pressed, with the time. Not by whom.",
+      "A flag on an account, when a host puts it under review after the detector marked it.",
+      "From the iPhone app: the random token a phone sends so the other phone can find it by radio, and how far apart the two phones measured each other.",
+      "No photo, no audio, no location, no contact list. The key in your browser is kept only as a hash.",
+      "Our host, Cloudflare, keeps logs of requests for a short time, as any web host does.",
+    ];
+    expect(keep.match(/<p[\s>]/gi)).toHaveLength(7);
+    expect(keep.match(/<p>[^<]*<\/p>/g)).toEqual(paragraphs.map((p) => `<p>${p}</p>`));
+  });
+
+  it("says a distance can be false and an account lives in its linked browsers", async () => {
+    const app = await makeApp();
+    const html = await (await app.request("/about")).text();
+    const notSay = html.slice(html.indexOf("<h2>What it does not say</h2>"), html.indexOf("<h2>What we keep</h2>"));
+    expect(notSay).toContain("A distance next to a stamp is what the two phones reported. A changed app could report a false one.");
+    expect(notSay).toContain("A stamp never depends on it.");
+    expect(notSay).toContain("An account lives in the browsers it was linked on. Clear them all and the account is gone.");
+    expect(html).not.toContain("An account is one browser");
+  });
+
+  it("never says proof (the other forbidden words are checked for both pages below)", async () => {
+    const app = await makeApp();
+    const text = (await (await app.request("/about")).text()).replace(/<[^>]+>/g, " ");
+    expect(text).not.toMatch(/\bproof\b/i);
+  });
 });
 
 describe("the words of the two pages", () => {

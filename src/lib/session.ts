@@ -1,4 +1,4 @@
-// An account is one browser. The cookie (COOKIE_NAME in src/config.ts) holds a random secret;
+// An account is one or more browsers linked to it, each holding its own random secret. The cookie (COOKIE_NAME in src/config.ts) holds a random secret;
 // the people table stores only its SHA-256. There is no password and no recovery this weekend.
 // A second device of the same account holds a secret of its own: its SHA-256 is a row of person_keys (addKey).
 import { COOKIE_MAX_AGE_SECONDS, COOKIE_NAME } from "../config";

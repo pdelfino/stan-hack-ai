@@ -40,7 +40,7 @@ Safety
 - Text typed by a person reaches a page only through the `h` template in `src/ui/html.ts`.
 - GET never changes state (the two visit counters are the exception). POST is refused unless it comes from our own pages.
 - A person's link is stored only after `cleanLink`: https and an allowed host.
-- No audio, no photos, no contact lists, no location. The app stores a name, an optional link and who confirmed whom. When both people use the iPhone app it also stores the distance the two phones measured and the token they swap to find each other. The camera of the iPhone app reads a code and keeps no picture.
+- No audio, no photos, no contact lists, no location. Everything the app stores about a person is listed on the page `/about` ("What we keep", in `src/routes/home.ts`), with a test. A change that stores something new adds it to that page in the same change. The camera of the iPhone app reads a code and keeps no picture.
 - Nothing in this app holds or moves money.
 
 Code

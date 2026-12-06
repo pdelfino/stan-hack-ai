@@ -223,13 +223,19 @@ strong { font-weight: 600; }
 `;
 
 /**
- * The script served at /app.js. It does one thing: for every element with data-poll="<url>" and
- * data-every="<seconds>" it fetches the url on that interval (same-origin, with the cookie) and, on a 200,
- * replaces the element's content with the returned fragment. It stops while the tab is hidden.
+ * The script served at /app.js. It does two things.
+ *
+ * First, for every element with data-poll="<url>" and data-every="<seconds>" it fetches the url on that
+ * interval (same-origin, with the cookie) and, on a 200, replaces the element's content with the returned
+ * fragment. It stops while the tab is hidden.
  *
  * It leaves a region alone when the fragment is the one it got last time, when the fragment is what the
  * region already shows, and for as long as the region holds the focused element (a field being typed in,
  * a button being pressed). A failed request, a redirect or any status but 200 leaves the old content.
+ *
+ * Second, it holds back a second submit of the same POST form within 10 seconds (a double tap on
+ * "Check in" would spend the door's ticket twice and sign the person out). A page shown again, also from
+ * the back-forward cache, can be sent again. GET forms and other forms are never held back.
  */
 export const APP_JS: string = `
 (function () {
@@ -309,6 +315,39 @@ export const APP_JS: string = `
   document.addEventListener("visibilitychange", wake);
   window.addEventListener("pageshow", function (event) { if (event.persisted) wake(); });
   scan(document);
+
+  // A second tap on the same POST form before the page changes would send it twice: the door's ticket
+  // is spent by the first, the second is refused, and the browser shows the refusal and drops the cookie
+  // of the first. So the same form is held back for HOLD_MS after it went. Buttons stay enabled: a
+  // disabled button is left out of the form data.
+  var HOLD_MS = 10000;
+  var sent = [];
+
+  function methodOf(form) {
+    var method = form.method;
+    if (typeof method !== "string" && form.getAttribute) method = form.getAttribute("method");
+    return String(method || "get").toLowerCase();
+  }
+
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form || methodOf(form) !== "post") return;
+    var now = Date.now();
+    var since = typeof form.thomasSentAt === "number" ? now - form.thomasSentAt : -1;
+    // A clock set back (since below 0) lets the form go, so it is never held for good.
+    if (since >= 0 && since < HOLD_MS) {
+      event.preventDefault();
+      return;
+    }
+    form.thomasSentAt = now;
+    if (sent.indexOf(form) === -1) sent.push(form);
+  }, true);
+
+  // A page shown again (also from the browser's back-forward cache) can be sent again.
+  window.addEventListener("pageshow", function () {
+    for (var i = 0; i < sent.length; i++) sent[i].thomasSentAt = undefined;
+    sent = [];
+  });
 })();
 `;
 

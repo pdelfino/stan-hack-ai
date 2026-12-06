@@ -23,7 +23,7 @@ import { readForm, redirect, respondHtml } from "../lib/http";
 import { cleanLink } from "../lib/validate";
 import type { Ctx, EventRow, Handler, Person, Stamp } from "../types";
 import { h, type SafeHtml } from "../ui/html";
-import { badge, formatDate, formPost, hidden, layout, linkButton, poll, postButton, qrBlock } from "../ui/layout";
+import { badge, countdownLine, formatDate, formPost, hidden, layout, linkButton, poll, postButton, qrBlock } from "../ui/layout";
 import { qrSvg } from "../ui/qr";
 
 const POLL_SECONDS = 3;
@@ -272,7 +272,7 @@ async function codeView(ctx: Ctx, eventId: string): Promise<CodeView> {
   const fragment = h`<div class="stack tight">${qrBlock(
     qrSvg(url),
     "Ask them to scan this with their camera.",
-  )}<p class="small muted"><a href="${url}">Or open this link</a></p></div>`;
+  )}${countdownLine(now)}<p class="small muted"><a href="${url}">Or open this link</a></p></div>`;
   return { ok: true, event, fragment };
 }
 

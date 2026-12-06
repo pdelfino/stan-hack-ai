@@ -41,7 +41,7 @@ The brief: "Make a software or tool that enables you to reach people through tho
 * How it works
 1. A host opens an event. The host's screen shows a code that changes every 15 seconds.
 2. You scan it with your phone's camera and type your name. This is the door.
-3. You meet someone. One of you shows a code, the other scans it. Both screens show the same four characters. One of you reads them aloud and both confirm. That is a stamp. It lasts one year.
+3. You meet someone. One of you shows a code, the other scans it. Both screens show the same four characters. One of you reads them aloud and both confirm. That is a stamp. It lasts ten years, like a Canadian passport.
 4. Once two different people have confirmed you (the host at the door counts as one), your page says M.E.T.
 5. After a stamp you may write one sentence about the meeting. You get a link for your friends: who you met, where, when, your sentence, and then the other person's own page. A model drafts the note to forward; code checks the draft before you see it. One tap sends it by text, WhatsApp or email.
 6. A detector follows trust from hosts along stamps. A group of accounts that mostly stamp each other gets almost none, and the host is told.
@@ -120,7 +120,7 @@ The code was written by Claude Code agents, and the method is part of the entry.
 - An account lives in the browsers it was linked on. There is no list of them and no way to remove one yet, and when all of them are cleared the account is lost. A browser's sign-in lasts one year from the day it was made and is not renewed by use.
 - The link back from a creator's own site is checked only on sites that show the page without a sign-in.
 - "Link checked" means the page at that address links to the person's page here. On a page where other people can write (a comment under an issue or a post), a person could add that link to a page that is not theirs.
-- Two hosts who each checked a person in at their own event's door are two confirmers, so a person can be M.E.T. without a stamp. A door check-in does not fade after a year, as a stamp does.
+- Two hosts who each checked a person in at their own event's door are two confirmers, so a person can be M.E.T. without a stamp. A door check-in does not fade after ten years, as a stamp does.
 - A friend link counts opens and clicks by people only: a messaging app's link preview, a crawler or a prefetch gets the page but is not counted. A fetcher that hides what it is would still be counted.
 - Nothing needs to be installed, on purpose: a person at the door only scans a code. Thomas has no web app manifest either. A page added to a phone's home screen keeps its own sign-in, apart from the browser, so a code scanned with the camera would open in the browser as a stranger.
 - The distance between two phones is reported by the iPhone app. A changed app could report a false one. It is a note next to a stamp, not a gate. Both phones need the app and an ultra-wideband chip.

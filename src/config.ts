@@ -15,8 +15,8 @@ export const TICKET_MAX_AGE_SECONDS = 300;
 /** Both people must confirm a stamp within this time, or it is void. */
 export const PENDING_STAMP_SECONDS = 600;
 
-/** A stamp fades: one year after it is completed it no longer counts. */
-export const STAMP_TTL_SECONDS = 365 * 24 * 3600;
+/** A stamp fades: ten years after it is completed it no longer counts, like a Canadian passport. */
+export const STAMP_TTL_SECONDS = 10 * 365 * 24 * 3600;
 
 /** Stamps are scarce: started per person in any hour, and in any day. */
 export const STAMPS_PER_HOUR = 12;

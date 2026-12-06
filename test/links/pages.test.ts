@@ -1,6 +1,6 @@
 // GET /me/site and POST /me/met-link, and where the link for people I met shows.
 import { describe, expect, it } from "vitest";
-import { ALLOWED_LINK_HOSTS } from "../../src/config";
+import { ALLOWED_LINK_HOSTS, STAMP_TTL_SECONDS } from "../../src/config";
 import { getPerson } from "../../src/domain/read";
 import type { SqlValue } from "../../src/types";
 import { formatDate } from "../../src/ui/layout";
@@ -212,7 +212,7 @@ describe("where the link for people I met shows", () => {
 
     await app.addStamp(ids.event, ids.ana, ids.bruno);
     expect(await (await app.request(`/p/${anaSlug}`, { as: cookies.bruno })).text()).toContain("for-people-i-met");
-    app.clock.now += 366 * 24 * 3600;
+    app.clock.now += STAMP_TTL_SECONDS + 24 * 3600;
     expect(await (await app.request(`/p/${anaSlug}`, { as: cookies.bruno })).text()).not.toContain("for-people-i-met");
   });
 });

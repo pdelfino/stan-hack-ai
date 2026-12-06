@@ -154,10 +154,24 @@ const CASES: Record<string, Case> = {
       return res;
     };
   },
-  "POST /s, a ticket that was used before": async (crowd) => {
+  "POST /s, a second tap: a ticket that was used, and its stamp still pending": async (crowd) => {
     const { app, dora, path } = crowd;
     const ticket = await scanPath(app, path, dora);
-    expect((await app.request("/s", { as: dora.cookie, form: { ticket } })).status).toBe(303);
+    const first = await app.request("/s", { as: dora.cookie, form: { ticket } });
+    expect(first.status).toBe(303);
+    return async () => {
+      const res = await app.request("/s", { as: dora.cookie, form: { ticket } });
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe(first.headers.get("location"));
+      return res;
+    };
+  },
+  "POST /s, a ticket that was used, after a no": async (crowd) => {
+    const { app, ana, dora, path } = crowd;
+    const ticket = await scanPath(app, path, dora);
+    const first = await app.request("/s", { as: dora.cookie, form: { ticket } });
+    const stampId = first.headers.get("location")?.slice("/stamps/".length) ?? "";
+    expect((await reject(app, ana, stampId)).status).toBe(303);
     return async () => {
       const res = await app.request("/s", { as: dora.cookie, form: { ticket } });
       expect(res.status).toBe(400);

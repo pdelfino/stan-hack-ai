@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { APP_NAME } from "../../src/brand";
 import {
   CONTENT_SECURITY_POLICY,
@@ -159,6 +159,27 @@ describe("readForm", () => {
     // And the reader is let go of: the body is finished and free.
     expect(sent.req.bodyUsed).toBe(true);
     expect(sent.req.body?.locked).toBe(false);
+  });
+
+  it("keeps nothing of a body past 64 KB: no piece after the limit is turned into text", async () => {
+    const handedOut = new Set<unknown>();
+    function* pieces(): Generator<Uint8Array> {
+      for (const piece of largeBody(1000)) {
+        handedOut.add(piece);
+        yield piece;
+      }
+    }
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      expect(await readForm(postInPieces(pieces()).req)).toEqual({});
+      expect(handedOut.size).toBe(1001);
+      const turnedIntoText = decode.mock.calls.reduce((bytes, [piece]) => bytes + (handedOut.has(piece) ? (piece as Uint8Array).byteLength : 0), 0);
+      // "note=" and the three pieces of 16 KB that came before the limit. The fourth passes it; that one and the 996 after it are only passed over.
+      expect(turnedIntoText).toBe(5 + 3 * 16 * 1024);
+      expect(turnedIntoText).toBeLessThanOrEqual(KB_64);
+    } finally {
+      decode.mockRestore();
+    }
   });
 
   it("still answers the next form and the next page after a body that was too large", async () => {

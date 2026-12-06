@@ -12,6 +12,7 @@ import * as home from "./routes/home";
 import * as host from "./routes/host";
 import * as lab from "./routes/lab";
 import * as links from "./routes/links";
+import * as near from "./routes/near";
 import * as profile from "./routes/profile";
 import * as referral from "./routes/referral";
 import * as stamp from "./routes/stamp";
@@ -80,6 +81,11 @@ export const routes: readonly Route[] = [
 
   // slice: lab (the detector on a made-up room, as a picture)
   ["GET", "/lab", lab.labPage],
+
+  // slice: near (the distance between two phones)
+  ["POST", "/stamps/:stamp/near/token", near.postToken],
+  ["GET", "/stamps/:stamp/near", near.getNear],
+  ["POST", "/stamps/:stamp/near/distance", near.postDistance],
 ];
 
 /** Finds the handler for a request. ":name" in a pattern matches one path segment. HEAD is served as GET. */

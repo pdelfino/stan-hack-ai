@@ -34,6 +34,9 @@ const ANA: Person = {
 
 const EVIL = `"><script>alert(1)</script>`;
 
+/** Each starts with one slash, like a path of this app. A browser drops the tab or the line break and reads "//evil.com". */
+const HIDDEN_SLASHES = ["/\t/evil.com", "/\n/evil.com", "/\r/evil.com", "/\r\n/evil.com", "/\t\n\r/evil.com", "/\t\\evil.com"];
+
 /** Every class name written in a piece of HTML. */
 function classesIn(html: string): string[] {
   const found = new Set<string>();
@@ -144,6 +147,10 @@ describe("poll", () => {
   it("only fetches from this app", () => {
     expect(poll("javascript:alert(1)", 3, h``).value).toContain('data-poll="#"');
   });
+
+  it("does not fetch from an address a browser would read as another site", () => {
+    for (const url of HIDDEN_SLASHES) expect(poll(url, 3, h``).value, JSON.stringify(url)).toBe('<div data-poll="#" data-every="3"></div>');
+  });
 });
 
 describe("postButton", () => {
@@ -168,6 +175,12 @@ describe("postButton", () => {
     const html = postButton(`/x${EVIL}`, EVIL, { [EVIL]: EVIL }).value;
     expect(html).not.toContain("<script>");
   });
+
+  it("does not post to an address a browser would read as another site", () => {
+    for (const action of HIDDEN_SLASHES) {
+      expect(postButton(action, "x").value, JSON.stringify(action)).toBe('<form method="post" action="#"><button class="btn" type="submit">x</button></form>');
+    }
+  });
 });
 
 describe("linkButton", () => {
@@ -188,6 +201,36 @@ describe("linkButton", () => {
     }
   });
 
+  it("goes nowhere when a tab or a line break hides a second slash", () => {
+    // A browser takes tabs and line breaks out of an address before it reads it: each of these is "//evil.com" to it.
+    for (const href of HIDDEN_SLASHES) expect(linkButton(href, "x").value, JSON.stringify(href)).toBe('<a class="btn" href="#">x</a>');
+  });
+
+  it("goes nowhere for an address with white space or a control character anywhere", () => {
+    const marks = ["\t", "\n", "\r", "\v", "\f", " ", "\0", "\u0001", "\u001b", "\u001f", "\u007f", "\u0080", "\u0085", "\u009f", " ", " ", " "];
+    for (const mark of marks) {
+      const name = `U+${(mark.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`;
+      for (const href of [`/${mark}/evil.com`, `/r/abc${mark}`, `/r/a${mark}bc?x=1`, `${mark}/r/abc`, `https://stan.store/a${mark}na`, `https://stan.store/ana${mark}`]) {
+        expect(linkButton(href, "x").value, `${name} in ${JSON.stringify(href)}`).toBe('<a class="btn" href="#">x</a>');
+      }
+    }
+  });
+
+  it("still goes to an ordinary path or https address, with its spaces written %20 or +", () => {
+    const fine = [
+      "/",
+      "/me",
+      "/r/abc234defg5",
+      "/e/abc/host/room?since=1765000000#top",
+      "/r/abc?note=two%20words+more%09x",
+      "/p/zoé-müller",
+      "https://stan.store/ana",
+      "https://www.instagram.com/ana.souza/?hl=en",
+      "HTTPS://stan.store/ana",
+    ];
+    for (const href of fine) expect(linkButton(href, "x").value, href).toBe(`<a class="btn" href="${href}">x</a>`);
+  });
+
   it("escapes the label", () => {
     expect(linkButton("/x", EVIL).value).not.toContain("<script>");
   });
@@ -202,6 +245,12 @@ describe("formPost, field and hidden", () => {
 
   it("formPost takes a kind for its button", () => {
     expect(formPost("/x", h``, "Delete", "danger").value).toContain('<button class="btn btn-danger" type="submit">Delete</button>');
+  });
+
+  it("formPost does not post to an address a browser would read as another site", () => {
+    for (const action of [...HIDDEN_SLASHES, "//evil.com", "javascript:alert(1)"]) {
+      expect(formPost(action, h``, "x").value, JSON.stringify(action)).toBe('<form class="stack" method="post" action="#"><button class="btn" type="submit">x</button></form>');
+    }
   });
 
   it("field is a label around a text input", () => {

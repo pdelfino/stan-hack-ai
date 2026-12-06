@@ -22,6 +22,7 @@
 //   roomMap(nodes, edges)                   The map of a room as SVG: one dot per person, one line per pair. A root is drawn in red.
 //   formatDate(seconds), formatTime(seconds)    "6 December 2026" and "19:42", Toronto time. Plain strings: put them in h.
 //   An href or action must be a path of this app ("/e/abc") or an http(s) URL. Anything else becomes "#".
+//   So does an address with a space, a tab or a line break in it: put typed text in a query with encodeURIComponent.
 //   To send a page: respondHtml, errorPage, redirect and readForm, in src/lib/http.ts. To test one: makeApp() in test/helpers/app.ts.
 //
 // Classes:
@@ -100,8 +101,15 @@ const ICON = `data:image/svg+xml,${encodeURIComponent(
     `<text x="32" y="43" text-anchor="middle" font-family="Georgia, serif" font-size="30" font-weight="700" fill="#c0341d">${APP_NAME.slice(0, 1)}</text></svg>`,
 )}`;
 
-/** A path of this app or an http(s) URL, as it is. Anything else (javascript:, data:, "//host") becomes "#". */
+/**
+ * A path of this app or an http(s) URL, as it is. Anything else (javascript:, data:, "//host") becomes "#".
+ * So does an address with white space or a control character anywhere in it: a browser drops a tab or a
+ * line break from an address before it reads it, so "/<tab>/host" would be read as "//host", another site.
+ * A space that belongs in an address is written %20 or +.
+ */
 function safeUrl(url: string): string {
+  // \s is every white space, with U+0020 and the line and paragraph separators. \p{Cc} is U+0000 to U+001F and U+007F to U+009F.
+  if (/[\s\p{Cc}]/u.test(url)) return "#";
   if (/^\/(?![/\\])/.test(url) || /^https?:\/\//i.test(url)) return url;
   return "#";
 }

@@ -17,8 +17,6 @@ final class NearMeasurer: NSObject, ObservableObject {
     }
 
     static let pollSeconds: UInt64 = 2
-    static let peerWaitSeconds: TimeInterval = 60
-    static let maxSeconds: TimeInterval = 300
 
     @Published private(set) var state: State = .hidden
 
@@ -37,7 +35,10 @@ final class NearMeasurer: NSObject, ObservableObject {
     private var stampId: String?
     private var session: NISession?
     private var poller: Task<Void, Never>?
-    private var startedAt = Date()
+    /// A steady clock: a change of the phone's time does not move it.
+    private var startedAt = ContinuousClock.now
+    /// Advanced by start() and stop(). An answer that comes back after either is dropped.
+    private var generation = 0
     private var tokenSent = false
     private var peerSeen = false
     private var usedPeerToken: String?
@@ -64,7 +65,8 @@ final class NearMeasurer: NSObject, ObservableObject {
     }
 
     private func start() {
-        startedAt = Date()
+        generation += 1
+        startedAt = ContinuousClock.now
         retries = 0
         tracker = DistanceTracker()
         peerSeen = false
@@ -98,28 +100,32 @@ final class NearMeasurer: NSObject, ObservableObject {
     }
 
     /// One turn of the poll, every two seconds.
+    /// After each await the generation is checked first: if the page left the stamp, or came back to it
+    /// with a new session, while a request was out, its answer is dropped and nothing is read or written.
     private func turn() async {
-        guard let stamp = stampId, session != nil else { return }
-        let elapsed = Date().timeIntervalSince(startedAt)
-        if elapsed > NearMeasurer.maxSeconds { return finish() }
-        if !peerSeen && elapsed > NearMeasurer.peerWaitSeconds {
-            stop()
-            state = .peerMissing
-            return
+        let asked = generation
+        guard let stamp = stampId, let asking = session else { return }
+        switch NearClock.decide(elapsed: secondsSinceStart(), peerSeen: peerSeen) {
+        case .end: return finish()
+        case .waitingForPeer: if state == .measuring { state = .peerMissing }
+        case .go: break
         }
         if !tokenSent {
-            guard let token = session?.discoveryToken, let encoded = NearMeasurer.encode(token) else {
+            guard let token = asking.discoveryToken, let encoded = NearMeasurer.encode(token) else {
                 return stopQuietly()
             }
-            switch await client.sendToken(stamp: stamp, base64Token: encoded) {
-            case .ok: tokenSent = true
+            let outcome = await client.sendToken(stamp: stamp, base64Token: encoded)
+            guard asked == generation else { return }
+            switch outcome {
+            // Marked as sent only when it is still this session's token. A session made again while
+            // the request was out has a new token, which goes at the next turn.
+            case .ok: if session === asking { tokenSent = true }
             case .stop: return stopQuietly()
             case .later: return
             }
         }
-        guard stamp == stampId else { return }
         let (outcome, reply) = await client.read(stamp: stamp)
-        guard stamp == stampId, let session else { return }
+        guard asked == generation, let session else { return }
         switch outcome {
         case .stop: return stopQuietly()
         case .later: return
@@ -130,26 +136,39 @@ final class NearMeasurer: NSObject, ObservableObject {
         guard let peer = NearMeasurer.decode(peerText) else { return }
         peerSeen = true
         usedPeerToken = peerText
+        // The other phone came late: the strip goes back to measuring.
+        if state == .peerMissing { state = .measuring }
         session.run(NINearbyPeerConfiguration(peerToken: peer))
+    }
+
+    private func secondsSinceStart() -> TimeInterval {
+        let parts = startedAt.duration(to: .now).components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
     }
 
     private func sendDistance(_ cm: Int) {
         guard let stamp = stampId else { return }
+        let asked = generation
         Task { [weak self] in
             guard let self else { return }
-            switch await self.client.sendDistance(stamp: stamp, cm: cm) {
+            let outcome = await self.client.sendDistance(stamp: stamp, cm: cm)
+            guard asked == self.generation else { return }
+            switch outcome {
             case .ok: break
-            case .stop: if stamp == self.stampId { self.stopQuietly() }
-            case .later: if stamp == self.stampId { self.tracker.sendFailed() }
+            case .stop: self.stopQuietly()
+            case .later: self.tracker.sendFailed()
             }
         }
     }
 
-    /// Ends the radio and the poll. The last distance stays on the strip.
+    /// Ends the radio and the poll. The last distance, or the line that the other phone did not come,
+    /// stays on the strip.
     private func finish() {
         stop()
-        if case .apart = state { return }
-        state = .hidden
+        switch state {
+        case .apart, .peerMissing: return
+        default: state = .hidden
+        }
     }
 
     /// 400 or 404 from a near route, or a session that cannot start: no strip, nothing more.
@@ -159,6 +178,7 @@ final class NearMeasurer: NSObject, ObservableObject {
     }
 
     private func stop() {
+        generation += 1
         poller?.cancel()
         poller = nil
         // Forget the session before invalidating it, so its own invalidation is not taken for a failure.

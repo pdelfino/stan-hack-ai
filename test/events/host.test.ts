@@ -156,6 +156,28 @@ describe("the host's screen", () => {
     expect((await app.request("/e/nosuchevent/host", { as: host.cookie })).status).toBe(404);
   });
 
+  it.each([
+    ["removed by the operator", "UPDATE people SET removed_at = 1 WHERE id = ?"],
+    ["no longer approved", "UPDATE people SET is_root = 0 WHERE id = ?"],
+  ])("is refused, with its fragments, remove and close, to a host %s", async (_label, sql) => {
+    const app = await makeApp();
+    const host = await app.addPerson({ root: true });
+    const event = await app.addEvent(host.person.id);
+    const ana = await app.addPerson();
+    await app.addCheckin(event.id, ana.person.id);
+    await app.db.run(sql, host.person.id);
+    for (const path of ["", "/code", "/room"]) {
+      expect((await app.request(`/e/${event.id}/host${path}`, { as: host.cookie })).status).toBe(403);
+    }
+    const remove = await app.request(`/e/${event.id}/host/remove`, { as: host.cookie, form: { person: ana.person.id } });
+    expect(remove.status).toBe(403);
+    expect((await checkinRow(app, event.id, ana.person.id))?.removed_at).toBeNull();
+    const close = await app.request(`/e/${event.id}/host/close`, { as: host.cookie, form: {} });
+    expect(close.status).toBe(403);
+    const row = await app.db.first<{ closes_at: number }>("SELECT closes_at FROM events WHERE id = ?", event.id);
+    expect(row?.closes_at).toBe(event.closes_at);
+  });
+
   it("is wide, in two columns, with the three polled regions, my own code and the close button", async () => {
     const app = await makeApp();
     const host = await app.addPerson({ root: true });

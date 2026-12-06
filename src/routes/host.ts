@@ -168,7 +168,8 @@ export const openEvent: Handler = async (req, ctx) => {
 async function hostedEvent(ctx: Ctx, eventId: string): Promise<EventRow | Response> {
   const event = await getEvent(ctx.db, eventId);
   if (event === null) return errorPage(404, "There is no such event.");
-  if (ctx.me === null || ctx.me.id !== event.host_id) return errorPage(403, "Only the host of this event sees this.");
+  // The host of this event, and still a host: approved by the operator and not removed.
+  if (!isHost(ctx.me) || ctx.me.id !== event.host_id) return errorPage(403, "Only the host of this event sees this.");
   return event;
 }
 

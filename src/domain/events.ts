@@ -1,8 +1,8 @@
 // Rules about events and the door: who may host, opening and closing, who is in the room.
-import { ALLOWED_LINK_HOSTS, PENDING_STAMP_SECONDS } from "../config";
-import { PERSON_COLUMNS, personColumns } from "../lib/db";
+import { ALLOWED_LINK_HOSTS, PENDING_STAMP_SECONDS, TICKET_MAX_AGE_SECONDS } from "../config";
+import { isUniqueViolation, PERSON_COLUMNS, personColumns } from "../lib/db";
 import { newId } from "../lib/ids";
-import type { Checkin, Db, EventRow, Person, Stamp } from "../types";
+import type { Checkin, Db, EventRow, Person, Stamp, Statement } from "../types";
 import { listCountingStampsAtEvent } from "./read";
 
 /** The sentence that names the allowed sites, for a link that was refused. */
@@ -62,9 +62,53 @@ export function getAnyCheckin(db: Db, eventId: string, personId: string): Promis
   );
 }
 
-/** Records a check-in once. A second time changes nothing, and a check-in the host removed stays removed. */
-export async function recordCheckin(db: Db, eventId: string, personId: string, now: number): Promise<void> {
-  await db.run("INSERT OR IGNORE INTO checkins (event_id, person_id, created_at) VALUES (?, ?, ?)", eventId, personId, now);
+/** A new account to create with a check-in: the row of people, built by the caller. */
+export interface NewPersonRow {
+  id: string;
+  keyHash: string;
+  slug: string;
+  name: string;
+  publicUrl: string | null;
+}
+
+/**
+ * Spends a door ticket: in ONE batch, deletes spent nonces too old to matter, writes this ticket's nonce
+ * to spent_tickets, creates the new person when there is one, and records the check-in (once).
+ * A nonce already spent fails on the primary key, so nothing of the batch is written: "spent".
+ * Two posts of the same ticket at the same moment: the primary key lets one through.
+ * "slug_taken" when the batch failed on the new person's slug (the caller tries another).
+ */
+export async function spendTicketAndCheckIn(
+  db: Db,
+  input: { nonce: string; eventId: string; personId: string; newPerson?: NewPersonRow },
+  now: number,
+): Promise<"ok" | "spent" | "slug_taken"> {
+  const statements: Statement[] = [
+    { sql: "DELETE FROM spent_tickets WHERE spent_at < ?", params: [now - TICKET_MAX_AGE_SECONDS] },
+    { sql: "INSERT INTO spent_tickets (nonce, spent_at) VALUES (?, ?)", params: [input.nonce, now] },
+  ];
+  const person = input.newPerson;
+  if (person) {
+    statements.push({
+      sql: "INSERT INTO people (id, key_hash, slug, name, public_url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      params: [person.id, person.keyHash, person.slug, person.name, person.publicUrl, now],
+    });
+  }
+  statements.push({
+    sql: "INSERT OR IGNORE INTO checkins (event_id, person_id, created_at) VALUES (?, ?, ?)",
+    params: [input.eventId, input.personId, now],
+  });
+  try {
+    await db.batch(statements);
+    return "ok";
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    // Nothing was written. Which rule refused it? Only the nonce or a new slug can collide.
+    const spent = await db.first<{ nonce: string }>("SELECT nonce FROM spent_tickets WHERE nonce = ?", input.nonce);
+    if (spent !== null) return "spent";
+    if (person) return "slug_taken";
+    throw err;
+  }
 }
 
 export interface RoomEntry {

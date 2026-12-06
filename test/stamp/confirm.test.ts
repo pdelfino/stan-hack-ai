@@ -184,10 +184,13 @@ describe("POST /stamps/:stamp/confirm", () => {
     await confirm(app, ana, stamp.id);
     await confirm(app, bruno, stamp.id);
     const done = await stampRow(app, stamp.id);
-    app.clock.now += 3600;
-    for (const guest of [ana, bruno]) {
-      expect((await confirm(app, guest, stamp.id)).status).toBe(303);
-      expect(await stampRow(app, stamp.id)).toEqual(done);
+    // A moment later, while a pending stamp of that age could still be confirmed, and long after.
+    for (const later of [30, 3600]) {
+      app.clock.now += later;
+      for (const guest of [ana, bruno]) {
+        expect((await confirm(app, guest, stamp.id)).status).toBe(303);
+        expect(await stampRow(app, stamp.id)).toEqual(done);
+      }
     }
   });
 

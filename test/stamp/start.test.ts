@@ -261,29 +261,68 @@ describe("POST /s holds its rules at the moment of the write, not only a moment 
   });
 
   it("an account goes under review after the check and before the write: nothing is written", async () => {
+    for (const who of ["ana", "bruno"] as const) {
+      const { app, ana, bruno, event } = await room();
+      const ticket = await scanFor(app, ana, bruno, event.id);
+      justBefore(app, WRITES_A_STAMP, () => removePerson(app, (who === "ana" ? ana : bruno).person.id));
+      const res = await app.request("/s", { as: bruno.cookie, form: { ticket } });
+      expect(res.status, who).toBe(403);
+      expect(await allStamps(app), who).toEqual([]);
+    }
+  });
+
+  it("the write carries the whole window of the event, its first second included", async () => {
     const { app, ana, bruno, event } = await room();
     const ticket = await scanFor(app, ana, bruno, event.id);
-    justBefore(app, WRITES_A_STAMP, () => removePerson(app, ana.person.id));
+    justBefore(app, WRITES_A_STAMP, () => app.db.run("UPDATE events SET opens_at = ? WHERE id = ?", app.clock.now + 1, event.id));
     const res = await app.request("/s", { as: bruno.cookie, form: { ticket } });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(409);
     expect(await allStamps(app)).toEqual([]);
   });
 
-  it("two starts of one person arrive together at the limit: one is written", async () => {
-    const { app, ana, bruno, carla, event } = await room();
-    await fill(app, event.id, bruno, STAMPS_PER_HOUR - 1);
-    const withAna = await scanFor(app, ana, bruno, event.id);
-    const withCarla = await scanFor(app, carla, bruno, event.id);
-    // The first request has passed its check when the second one runs from start to end.
-    let second: Response | undefined;
-    justBefore(app, WRITES_A_STAMP, async () => {
-      second = await app.request("/s", { as: bruno.cookie, form: { ticket: withCarla } });
-    });
-    const first = await app.request("/s", { as: bruno.cookie, form: { ticket: withAna } });
-    expect(second?.status).toBe(303);
-    expect(first.status).toBe(429);
-    const rows = await app.db.first<{ n: number }>("SELECT count(*) AS n FROM stamps WHERE a_id = ? OR b_id = ?", bruno.person.id, bruno.person.id);
-    expect(rows?.n).toBe(STAMPS_PER_HOUR);
+  it("two starts of one person arrive together at a limit: one is written", async () => {
+    for (const who of ["scanner", "shower"] as const) {
+      for (const [window, limit] of [
+        ["hour", STAMPS_PER_HOUR],
+        ["day", STAMPS_PER_DAY],
+      ] as const) {
+        const { app, host, ana, bruno, carla } = await room();
+        const long = await app.addEvent(host.person.id, { closesAt: app.clock.now + 3 * 24 * 3600 });
+        for (const guest of [ana, bruno, carla]) await app.addCheckin(long.id, guest.person.id);
+        // Bruno is the busy one. He is one stamp under the limit, with few enough in the last hour for the day's case.
+        let left = limit - 1;
+        while (left > 0) {
+          const batch = window === "hour" ? left : Math.min(left, STAMPS_PER_HOUR - 2);
+          await fill(app, long.id, bruno, batch);
+          left -= batch;
+          if (left > 0) app.clock.now += 3600;
+        }
+        // Two tickets with Bruno in them: as the one who scans twice, or as the one whose code two people scan.
+        const tickets =
+          who === "scanner"
+            ? [await ticketFor(app, long.id, ana, bruno), await ticketFor(app, long.id, carla, bruno)]
+            : [await ticketFor(app, long.id, bruno, ana), await ticketFor(app, long.id, bruno, carla)];
+        const senders = who === "scanner" ? [bruno, bruno] : [ana, carla];
+        // The first request has passed its check when the second one runs from start to end.
+        let second: Response | undefined;
+        justBefore(app, WRITES_A_STAMP, async () => {
+          second = await app.request("/s", { as: senders[1]?.cookie, form: { ticket: tickets[1] as string } });
+        });
+        const first = await app.request("/s", { as: senders[0]?.cookie, form: { ticket: tickets[0] as string } });
+        const label = `${who}, ${window}`;
+        expect(second?.status, label).toBe(303);
+        expect(first.status, label).toBe(429);
+        expect(await first.text(), label).toContain(`${limit} stamps in ${window === "hour" ? "an hour" : "a day"}`);
+        const since = app.clock.now - (window === "hour" ? 3600 : 24 * 3600);
+        const rows = await app.db.first<{ n: number }>(
+          "SELECT count(*) AS n FROM stamps WHERE (a_id = ? OR b_id = ?) AND created_at > ?",
+          bruno.person.id,
+          bruno.person.id,
+          since,
+        );
+        expect(rows?.n, label).toBe(limit);
+      }
+    }
   });
 
   it("the two people scan each other at the same moment: one stamp, and both land on it", async () => {

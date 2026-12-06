@@ -130,6 +130,7 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
             output.setMetadataObjectsDelegate(self, queue: .main)
             output.metadataObjectTypes = output.availableMetadataObjectTypes.contains(.qr) ? [.qr] : []
             capture.commitConfiguration()
+            zoomForCloseCodes(camera)
             let layer = AVCaptureVideoPreviewLayer(session: capture)
             layer.videoGravity = .resizeAspectFill
             layer.frame = view.bounds
@@ -139,6 +140,27 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
         }
         let capture = self.capture
         queue.async { if !capture.isRunning { capture.startRunning() } }
+    }
+
+    /// Zooms in a little when the camera cannot focus close, so the person holds the phone further from
+    /// the code (ScanZoom). If the camera cannot be locked, it stays as it is: the scanner still works.
+    private func zoomForCloseCodes(_ camera: AVCaptureDevice) {
+        let wanted = ScanZoom.factor(
+            minimumFocusDistanceMm: Double(camera.minimumFocusDistance),
+            fieldOfViewDegrees: Double(camera.activeFormat.videoFieldOfView)
+        )
+        guard let factor = ScanZoom.fit(
+            wanted,
+            minAvailable: Double(camera.minAvailableVideoZoomFactor),
+            maxAvailable: Double(camera.maxAvailableVideoZoomFactor)
+        ) else { return }
+        do {
+            try camera.lockForConfiguration()
+        } catch {
+            return
+        }
+        camera.videoZoomFactor = CGFloat(factor)
+        camera.unlockForConfiguration()
     }
 
     func metadataOutput(

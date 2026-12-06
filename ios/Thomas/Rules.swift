@@ -140,14 +140,17 @@ enum StampPage {
     private static let idCharacters = CharacterSet(charactersIn:
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
-    /// The id when the URL is the page of one stamp, /stamps/<id>, on our origin. Nil for anything else,
-    /// /stamps/<id>/live included: that is a fragment the page polls, not the page.
+    /// The id when the URL is the page of one stamp, /stamps/<id>, on our origin.
+    /// /stamps/<id>/confirm gives the id too: the address shows it for a moment while "The code matches"
+    /// is posted, then the page of the stamp comes back. The radio must not stop and start again for that.
+    /// Nil for anything else: /stamps/<id>/live (a fragment the page polls), /reject, /near, and longer paths.
     static func id(from url: URL?, base: BaseAddress) -> String? {
         guard let url, base.isSameOrigin(url),
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return nil }
         let path = segments(parts.percentEncodedPath)
-        guard path.count == 2, path[0] == "stamps",
+        guard path.count == 2 || (path.count == 3 && path[2] == "confirm"),
+              path[0] == "stamps",
               matches(path[1], allowed: idCharacters, maxLength: 64)
         else { return nil }
         return path[1]
@@ -220,6 +223,76 @@ struct DistanceTracker {
     /// The send of the value last returned by add failed: forget it, so a later median can go.
     mutating func sendFailed() {
         sentCm = previousSentCm
+    }
+}
+
+/// The two time limits of a measurement on the page of a stamp.
+enum NearClock {
+    /// After this many seconds without the other phone's token, the strip says the other phone is not
+    /// using the app. The radio and the poll go on: the other person may still press "The code matches".
+    static let peerWaitSeconds: TimeInterval = 60
+    /// After this many seconds everything stops.
+    static let maxSeconds: TimeInterval = 300
+
+    enum Step: Equatable {
+        /// Keep going.
+        case go
+        /// Keep going, and say the other phone is not using the app.
+        case waitingForPeer
+        /// Stop the radio and the poll.
+        case end
+    }
+
+    /// What the measurer does at this many seconds since it started.
+    /// Each limit is reached once it is passed: 60 is still go, 61 is waiting; 300 is still go, 301 ends.
+    /// A time that is not a number ends; a time below zero (it cannot happen on a steady clock) goes on.
+    static func decide(elapsed: TimeInterval, peerSeen: Bool) -> Step {
+        guard !elapsed.isNaN, elapsed <= maxSeconds else { return .end }
+        if !peerSeen && elapsed > peerWaitSeconds { return .waitingForPeer }
+        return .go
+    }
+}
+
+/// The zoom of the scanner, so a code close to the phone is not a blur.
+/// The camera cannot focus nearer than its shortest focus distance. Zooming in makes the person hold
+/// the phone further away, where the camera can focus. This follows Apple's approach for code scanning.
+enum ScanZoom {
+    /// The width of the smallest code the scanner is made for, in millimetres (a code on another phone's screen).
+    static let codeWidthMm = 50.0
+    /// The part of the preview's width that code should fill at the shortest focus distance.
+    static let previewFill = 0.4
+    static let smallest = 1.0
+    static let largest = 2.0
+
+    /// The distance, in millimetres, at which a code of codeWidthMm fills previewFill of a preview with
+    /// this horizontal field of view. Nil for a field of view outside 1 to 179 degrees or not a number.
+    static func neededDistanceMm(fieldOfViewDegrees fov: Double) -> Double? {
+        guard fov.isFinite, fov >= 1, fov <= 179 else { return nil }
+        let halfAngle = fov * .pi / 360
+        let distance = (codeWidthMm / previewFill / 2) / tan(halfAngle)
+        guard distance.isFinite, distance > 0 else { return nil }
+        return distance
+    }
+
+    /// The zoom factor: the shortest focus distance over the needed distance, kept between 1.0 and 2.0.
+    /// An unknown distance (AVFoundation says -1; 0 or less is taken the same), a bad field of view,
+    /// or anything that is not a number gives 1.0, no zoom.
+    static func factor(minimumFocusDistanceMm: Double, fieldOfViewDegrees: Double) -> Double {
+        guard minimumFocusDistanceMm.isFinite, minimumFocusDistanceMm > 0,
+              let needed = neededDistanceMm(fieldOfViewDegrees: fieldOfViewDegrees)
+        else { return smallest }
+        let raw = minimumFocusDistanceMm / needed
+        guard raw.isFinite else { return smallest }
+        return min(max(raw, smallest), largest)
+    }
+
+    /// A factor kept inside the zoom range the camera allows. A range that makes no sense gives nil:
+    /// the camera is then left as it is.
+    static func fit(_ factor: Double, minAvailable: Double, maxAvailable: Double) -> Double? {
+        guard factor.isFinite, minAvailable.isFinite, maxAvailable.isFinite,
+              minAvailable > 0, minAvailable <= maxAvailable
+        else { return nil }
+        return min(max(factor, minAvailable), maxAvailable)
     }
 }
 

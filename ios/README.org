@@ -6,7 +6,7 @@ A small iPhone app around the web app of Thomas. It shows the same pages, from t
 
 It adds two things:
 
-- A scanner. "Scan a code" opens the camera. It reads QR codes only, and opens only the codes of Thomas: the door of an event (=/c/...=), a stamp (=/s/...=) and a second device (=/link/...=). Any other code gets one sentence, and the camera keeps looking. The camera keeps no picture.
+- A scanner. "Scan a code" opens the camera. It reads QR codes only, and opens only the codes of Thomas: the door of an event (=/c/...=), a stamp (=/s/...=) and a second device (=/link/...=). Any other code gets one sentence, and the camera keeps looking. The camera keeps no picture. When the camera cannot focus close, it zooms in a little (up to 2x), so the person holds the phone further from the code on the other screen.
 - A distance. On the page of a stamp, the two phones measure how far apart they are, by radio (Apple's Nearby Interaction and the ultra-wideband chip). Each phone sends its own reading to the web app. A line above the page says "Measuring how far apart the two phones are", then "About 0.4 m apart". When both phones sent a reading, the stamp page says how far apart they were.
 
 The distance never decides anything. A stamp made in a browser works the same as before.
@@ -17,8 +17,8 @@ Links to other sites open in Safari. The "Text", "WhatsApp" and "Email" buttons 
 
 - The distance is reported by the app. A changed app could report a false one. It is a note next to a stamp, nothing more.
 - Both phones need the app, and an ultra-wideband chip. Not every iPhone has one. Without it, the app says "This phone cannot measure distance." The simulator cannot measure either.
-- When the other phone does not have the app, the line says so after one minute, and the stamp works the same.
-- The radio stops when the page leaves the stamp, and after five minutes.
+- When the other phone does not have the app, the line says so after one minute, and the stamp works the same. The radio keeps listening: if the other phone comes later (its person pressed "The code matches" late), the measuring starts.
+- The radio stops when the page leaves the stamp, and after five minutes. Pressing "The code matches" does not stop it.
 - It installs from Xcode only. It is not in the App Store.
 - Not tested between two phones yet. Until someone does, the measurement is built but not seen working.
 
@@ -50,9 +50,9 @@ xcodebuild build -scheme Thomas -destination 'platform=iOS Simulator,name=iPhone
 | File | What |
 |------+------|
 | =project.yml= | The project, for xcodegen: targets, Info.plist keys, the shared scheme |
-| =Thomas/Rules.swift= | The rules that need no hardware: which codes open, which links leave, the distance, the words |
+| =Thomas/Rules.swift= | The rules that need no hardware: which codes open, which links leave, the distance, the two time limits, the scanner's zoom, the words |
 | =Thomas/WebModel.swift= | The web view |
 | =Thomas/Scanner.swift= | The camera, QR only |
 | =Thomas/NearClient.swift= | The three =/stamps/:stamp/near= routes, with the web view's session cookie |
 | =Thomas/NearMeasurer.swift= | The radio session on the page of a stamp |
-| =ThomasTests/RulesTests.swift= | The tests of =Rules.swift= |
+| =ThomasTests/RulesTests.swift= | The tests of =Rules.swift= (69 tests) |

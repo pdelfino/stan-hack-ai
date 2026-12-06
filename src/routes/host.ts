@@ -200,7 +200,8 @@ async function roomFragment(ctx: Ctx, event: EventRow): Promise<SafeHtml> {
         ? h`<span class="muted small">Removed</span>`
         : isTheHost
           ? h`<span class="muted small">Host</span>`
-          : postButton(`/e/${event.id}/host/remove`, "Remove", { person: entry.person.id }, "quiet");
+          : // A link to a page that asks first: the list moves as people arrive, so a button here could hit the wrong row.
+            linkButton(removeConfirmPath(event.id, entry.person.id), "Remove", "quiet");
     return h`<li class="row"><span>${entry.person.name} <span class="muted small">${formatTime(entry.checkedInAt)}</span></span>${action}</li>`;
   });
   // The map keeps the order of arrival, so a new arrival does not move the earlier dots.
@@ -249,7 +250,7 @@ export const hostCodeFragment: Handler = async (_req, ctx, params) => {
 
 /**
  * GET /e/:event/host/room    fragment, host only
- * Who is checked in (name, time), each with a remove button, the count of people in the room,
+ * Who is checked in (name, time), each with a Remove link to a page that asks first, the count of people in the room,
  * and the stamps completed at this event drawn as a small map: one dot per person, one line per stamp.
  */
 export const hostRoomFragment: Handler = async (_req, ctx, params) => {
@@ -258,9 +259,51 @@ export const hostRoomFragment: Handler = async (_req, ctx, params) => {
   return respondHtml(await roomFragment(ctx, event));
 };
 
+/** The page that asks the host before removing one person. */
+function removeConfirmPath(eventId: string, personId: string): string {
+  return `/e/${eventId}/host/remove/${encodeURIComponent(personId)}`;
+}
+
+/** The question on the page that asks before a removal. */
+export function removeQuestion(name: string, title: string): string {
+  return `Remove ${name} from ${title}? Their stamps here stop counting, and the door will refuse them for this event.`;
+}
+
+/**
+ * GET /e/:event/host/remove/:person
+ * The host of this event only (403 otherwise, as the host's screen). Changes nothing: it asks first.
+ * The question names the person and the event, with one button that posts to /e/:event/host/remove for that
+ * person's id, and a link back to the host's screen. Someone who did not check in here: 404. The host: 400.
+ * Someone already removed: says so, with no button.
+ */
+export const removeConfirm: Handler = async (_req, ctx, params) => {
+  const event = await hostedEvent(ctx, params.event ?? "");
+  if (event instanceof Response) return event;
+  const personId = params.person ?? "";
+  if (personId === event.host_id) return errorPage(400, HOST_SELF_LINE);
+  const found = await ctx.db.first<{ name: string; removed_at: number | null }>(
+    "SELECT p.name AS name, c.removed_at AS removed_at FROM checkins c JOIN people p ON p.id = c.person_id WHERE c.event_id = ? AND c.person_id = ?",
+    event.id,
+    personId,
+  );
+  if (found === null) return errorPage(404, "That person did not check in to this event.");
+  const back = linkButton(`/e/${event.id}/host`, "Back to the host's screen", "quiet");
+  const body =
+    found.removed_at !== null
+      ? h`<div class="stack"><h1>Remove ${found.name}</h1><p class="notice">${found.name} was already removed from ${event.title}.</p>${back}</div>`
+      : h`<div class="stack"><h1>Remove ${found.name}</h1><p>${removeQuestion(found.name, event.title)}</p>${postButton(
+          `/e/${event.id}/host/remove`,
+          `Remove ${found.name}`,
+          { person: personId },
+          "danger",
+        )}${back}</div>`;
+  return respondHtml(layout({ title: `Remove ${found.name}`, body, me: ctx.me }));
+};
+
 /**
  * POST /e/:event/host/remove    field: person
  * Host only. Sets removed_at on that check-in (the host cannot remove themselves). Redirects to /e/:event/host.
+ * The room list does not post here: it links to the page above, which asks first.
  */
 export const removePerson: Handler = async (req, ctx, params) => {
   const event = await hostedEvent(ctx, params.event ?? "");

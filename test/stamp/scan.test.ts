@@ -149,7 +149,10 @@ describe("one scan, one ticket", () => {
       const before = await snapshot(app);
       const post = await app.request("/s", { as: bruno.cookie, form: { ticket: again } });
       expect(post.status, `${later} s`).toBe(400);
-      expect(await post.text()).toContain("This page is too old. Scan the code again.");
+      // The same code is still on Ana's screen: the words say to wait for the next one, not that the page is old.
+      const said = await post.text();
+      expect(said).toContain("This code was already used. Wait for the next one, then scan again.");
+      expect(said).not.toContain("too old");
       expect(await snapshot(app)).toBe(before);
     }
     expect(await allStamps(app)).toEqual([]);

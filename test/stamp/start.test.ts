@@ -138,7 +138,9 @@ describe("POST /s with a good ticket", () => {
 });
 
 describe("a ticket works once", () => {
-  const TOO_OLD = "This page is too old. Scan the code again.";
+  // The same code is still on the other person's screen for a few seconds after a stamp was refused: the words
+  // say to wait for the next code, not that the page is old.
+  const ALREADY_USED = "This code was already used. Wait for the next one, then scan again.";
 
   /** Sends a ticket that was used before, and expects the way to the stamp it started: 303, and nothing written. */
   async function leadsTo(app: TestApp, sender: Guest, ticket: string, stampId: string): Promise<void> {
@@ -228,7 +230,7 @@ describe("a ticket works once", () => {
     const old = await scanFor(app, ana, bruno, event.id);
     const firstId = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket: old } })) ?? "";
     await reject(app, ana, firstId);
-    await refused(app, bruno.cookie, old, 400, TOO_OLD);
+    await refused(app, bruno.cookie, old, 400, ALREADY_USED);
     // The two start again, the other way round: Ana scans Bruno's code.
     app.clock.now += 5;
     const second = await started(app, bruno, ana, event.id);
@@ -246,12 +248,12 @@ describe("a ticket works once", () => {
       expect(await allStamps(app)).toEqual([]);
       // Bruno keeps the page of the scan open and sends its form again.
       app.clock.now += 5;
-      await refused(app, bruno.cookie, ticket, 400, TOO_OLD);
+      await refused(app, bruno.cookie, ticket, 400, ALREADY_USED);
       expect(await allStamps(app), who).toEqual([]);
       // Loading the page of the same code again gives the same ticket: it starts nothing either.
       const reloaded = await scanFor(app, ana, bruno, event.id);
       expect(reloaded).toBe(ticket);
-      await refused(app, bruno.cookie, reloaded, 400, TOO_OLD);
+      await refused(app, bruno.cookie, reloaded, 400, ALREADY_USED);
       // A scan of the next code on the screen is the way back in: a new ticket, and that one starts a new stamp.
       app.clock.now += CODE_STEP_SECONDS;
       const again = await started(app, ana, bruno, event.id);
@@ -305,7 +307,7 @@ describe("a ticket works once", () => {
     expect(stampId).not.toBe("");
     // Now it is spent: once Ana says no, it starts nothing.
     expect((await reject(app, ana, stampId)).status).toBe(303);
-    await refused(app, bruno.cookie, ticket, 400, TOO_OLD);
+    await refused(app, bruno.cookie, ticket, 400, ALREADY_USED);
   });
 
   it("the write that spends a ticket also deletes the nonces of tickets too old to pass, and only those", async () => {
@@ -328,7 +330,7 @@ describe("a ticket works once", () => {
     const carla = await guestAt(app, event.id, "Carla Two");
     const dora = await guestAt(app, event.id, "Dora");
     await started(app, carla, dora, event.id);
-    await refused(app, bruno.cookie, ticket, 400, TOO_OLD);
+    await refused(app, bruno.cookie, ticket, 400, ALREADY_USED);
     // One second later the ticket is too old on its own.
     app.clock.now += 1;
     await refused(app, bruno.cookie, ticket, 400, "This took too long.");

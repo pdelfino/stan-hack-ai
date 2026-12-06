@@ -37,6 +37,7 @@ export const routes: readonly Route[] = [
   ["GET", "/e/:event/host", host.hostScreen],
   ["GET", "/e/:event/host/code", host.hostCodeFragment],
   ["GET", "/e/:event/host/room", host.hostRoomFragment],
+  ["GET", "/e/:event/host/remove/:person", host.removeConfirm],
   ["POST", "/e/:event/host/remove", host.removePerson],
   ["POST", "/e/:event/host/close", host.closeEvent],
   ["GET", "/c/:code", checkin.checkinLanding],

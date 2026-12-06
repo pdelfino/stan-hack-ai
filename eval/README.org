@@ -1,0 +1,101 @@
+#+TITLE: The detector's evaluation
+
+* What is measured, and why
+
+Thomas records that two people met in person at a hosted event (a stamp). Someone can bring many fake accounts to an event and have them stamp each other. The detector (=src/detector/rank.ts=) ranks accounts by trust that starts at the hosts (the roots) and flows along stamps. This is the SybilRank method (Cao and others, NSDI 2012): a short walk from the roots, then the trust of each account divided by its number of stamps. A group joined to the honest accounts by few stamps receives little trust, because the walk stops before trust can leak in.
+
+=make eval= builds a made-up graph with planted fake groups, runs the detector and prints:
+
+- the counts: honest attendees, roots, fake accounts, stamps;
+- the share of fake accounts ranked below every honest attendee (the gate);
+- the chance that a random honest attendee outranks a random fake account (ties count half);
+- how many fake accounts =findSuspects= flags;
+- how many honest accounts it flags (the gate: a false flag on a real guest is the costly mistake).
+
+The code is in =eval/harness.ts= (the graph, the numbers, the bar) and =eval/run.ts= (prints and sets the exit status). =test/detector/harness.test.ts= checks the same report inside =make ci=.
+
+* The generator
+
+Fixed. It is not tuned to move the numbers.
+
+- A seeded generator (mulberry32, seed 2026). No =Math.random=. Every run builds the same graph.
+- 5 events. Each has 1 host (a root) and 40 honest attendees: 200 honest attendees and 5 roots in all.
+- Each attendee stamps with k other attendees of the same event chosen at random, k uniform in 1 to 5.
+- Each host stamps with 8 random attendees of their event.
+- 10% of attendees also go to a second event and make 1 to 3 stamps there.
+- 20 fake groups of 5 to 10 fake accounts (uniform), each at one random event. Every pair inside a group is stamped.
+- Each group has 1 or 2 stamps with random honest attendees of that event (the attack edges).
+- Two harder cases that do not gate: 4 attack edges per group, and 8. The groups are the same in all three cases; only the attack edges change.
+
+* The bar
+
+=make eval= exits 1 and prints which number failed when, on the baseline:
+
+- fewer than 80% of fake accounts rank below every honest attendee, or
+- more than 10 honest accounts are flagged.
+
+* The last run
+
+#+begin_example
+Baseline: 1 or 2 attack stamps per fake group
+  honest attendees:                          200
+  roots (hosts):                             5
+  fake accounts:                             166
+  stamps:                                    1281
+  fake accounts below every honest attendee: 97.0%
+  chance an honest attendee outranks a fake: 100.0%
+  fake accounts flagged:                     156 of 166
+  honest accounts flagged:                   0
+
+Harder (does not gate): 4 attack stamps per fake group
+  honest attendees:                          200
+  roots (hosts):                             5
+  fake accounts:                             166
+  stamps:                                    1334
+  fake accounts below every honest attendee: 85.5%
+  chance an honest attendee outranks a fake: 98.1%
+  fake accounts flagged:                     109 of 166
+  honest accounts flagged:                   0
+
+Harder (does not gate): 8 attack stamps per fake group
+  honest attendees:                          200
+  roots (hosts):                             5
+  fake accounts:                             166
+  stamps:                                    1414
+  fake accounts below every honest attendee: 55.4%
+  chance an honest attendee outranks a fake: 91.0%
+  fake accounts flagged:                     30 of 166
+  honest accounts flagged:                   0
+
+Bar: at least 80.0% of fake accounts below every honest attendee, at most 10 honest accounts flagged.
+PASS
+#+end_example
+
+Read it this way: with 1 or 2 stamps into the room, almost every fake group sits under every honest guest, and nobody honest is flagged. At 4 stamps per group the ranking still holds well. At 8 stamps per group (more stamps out than many honest guests have at all) the fakes look like a normal part of the room, and the ranking weakens.
+
+* The cut used by =findSuspects=
+
+An account is flagged when it has at least one stamp, is not a root, and either:
+
+- has no chain of stamps to any host ("No chain of stamps links this account to any host."), or
+- has a score below *half of the median score* of the accounts with stamps that are not roots ("Almost no trust reaches this account from a host: its stamps stay inside a small group.").
+
+Nothing at all is flagged when fewer than 10 accounts have stamps: too small to judge. An account with no stamps is never flagged; it has nothing to judge.
+
+Why half of the median:
+
+- After the walk, honest accounts end with nearly the same score, because the score is trust divided by stamps. The lowest honest attendee sits near 0.70 of the median on the baseline, and between 0.67 and 0.73 in the harder cases. Half of the median leaves room below every honest guest.
+- On the baseline three quarters of the fake accounts sit below a quarter of the median. A few sit higher (the highest near 0.85): those next to the attack edge. Half of the median catches 156 of 166 with 0 honest accounts flagged.
+- The cut is relative, so it does not depend on the number of hosts or the size of the graph. A fixed number would.
+- A cut at a tenth of the median, tried first, flagged only a few fake accounts: too timid for a host to use.
+
+* One change to the plain method
+
+The plain walk has a flaw on graphs with no odd loop, such as a host who stamped every guest and nothing else: after an even number of rounds all trust sits on the host, after an odd number all of it sits on the guests. Half the room would then score 0 and look like fakes. =rank= therefore keeps the average of the last round and one more. On the eval graph this changes the numbers very little; on a small room it is the difference between a sane ranking and a broken one (see the test "a room where the host stamped everyone").
+
+* What the method does not catch
+
+- *A dishonest host.* Trust starts at the hosts. A host who stamps a fake group directly hands it full trust. The defence is outside the detector: the operator approves hosts.
+- *A single fake account with real stamps.* One account that talks its way into a few stamps with honest guests looks like an honest guest. The method finds groups that hang off the room by few stamps, not one person who fooled two others.
+- *A small room.* Under 10 accounts with stamps the detector says nothing. With few accounts there is no "normal" score to compare against.
+- *A group with many stamps into the room.* At 8 attack stamps per group only 55% of fake accounts rank below every honest guest. Each extra stamp an attacker gets from a real guest costs a real conversation, which is the point of a stamp, but the detector alone does not stop a patient group.

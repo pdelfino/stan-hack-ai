@@ -2,7 +2,7 @@
 // A stamp is complete only when both of its people confirmed, while the rules that let it start still hold.
 import { describe, expect, it } from "vitest";
 import { BADGE_NAME, CLAIM } from "../../src/brand";
-import { MATCH_CODE_ALPHABET, MATCH_CODE_LENGTH, PENDING_STAMP_SECONDS, STAMP_TTL_SECONDS } from "../../src/config";
+import { CODE_STEP_SECONDS, MATCH_CODE_ALPHABET, MATCH_CODE_LENGTH, PENDING_STAMP_SECONDS, STAMP_TTL_SECONDS } from "../../src/config";
 import { getCountingStamp, listCountingStamps, pairKey } from "../../src/domain/read";
 import { matchCode } from "../../src/lib/codes";
 import type { Stamp } from "../../src/types";
@@ -466,8 +466,8 @@ describe("POST /stamps/:stamp/reject", () => {
       expect(res.status).toBe(303);
       expect(res.headers.get("location")).toBe(`/e/${event.id}`);
       expect(await allStamps(app)).toEqual([]);
-      // Nothing is left of it: the two can start again, with a new scan a moment later.
-      app.clock.now += 3;
+      // Nothing is left of it: the two can start again, with a scan of the next code on the screen.
+      app.clock.now += CODE_STEP_SECONDS;
       expect((await started(app, ana, bruno, event.id)).id).not.toBe(stamp.id);
     }
   });

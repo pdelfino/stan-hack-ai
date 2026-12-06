@@ -14,6 +14,9 @@ import {
   listReferralsFromPeopleMet,
   productClaimIn,
   recordVisit,
+  sendAddresses,
+  sendSubject,
+  type ReferralView,
 } from "../domain/referrals";
 import { isUniqueViolation } from "../lib/db";
 import { errorPage, readForm, redirect, respondHtml } from "../lib/http";
@@ -36,6 +39,18 @@ function brought(counts: { opens: number; clicks: number }): string {
 
 function linkAddress(ctx: Ctx, referral: Referral): string {
   return `${ctx.origin}/r/${referral.slug}`;
+}
+
+/**
+ * Three plain links that open a phone's messages, WhatsApp or mail with the note already written.
+ * Written with h, not linkButton: its safeUrl turns sms: and mailto: into "#". Each address is a fixed prefix
+ * and encodeURIComponent output only (sendAddresses), and h escapes it inside the quoted attribute.
+ */
+function sendRow(referral: ReferralView): SafeHtml {
+  const to = sendAddresses(referral.forward_note, sendSubject(CLAIM, referral.author_name, referral.subject_name));
+  const send = (href: string, label: string) =>
+    h`<a class="btn btn-quiet" href="${href}" rel="noopener noreferrer">${label}</a>`;
+  return h`<p class="small muted">Send it by</p><div class="row">${send(to.sms, "Text")}${send(to.whatsapp, "WhatsApp")}${send(to.email, "Email")}</div>`;
 }
 
 /** The host name of a stored link, without "www.", or null when there is none or it is not an allowed link. */
@@ -96,8 +111,10 @@ async function renderMyLinks(ctx: Ctx, me: Person, state: FormState, status = 20
 
   const myItems = mine.map(
     (referral) => h`<li class="stack tight"><h3>${referral.subject_name}</h3><p>“${referral.note_raw}”</p>
-<p class="small muted">The note to forward</p><p class="copy">${referral.forward_note}</p>
-<p class="small muted">The link</p><p class="copy">${linkAddress(ctx, referral)}</p>
+<p class="small muted">The note to forward</p><p class="copy">${referral.forward_note}</p>${
+      referral.counts === 1 ? sendRow(referral) : h`<p class="notice">This meeting no longer counts.</p>`
+    }
+<p class="small muted">The link</p><p class="copy"><a href="/r/${referral.slug}">${linkAddress(ctx, referral)}</a></p>
 <p class="small muted">${brought(referral)}</p></li>`,
   );
 
@@ -133,7 +150,8 @@ async function renderMyLinks(ctx: Ctx, me: Person, state: FormState, status = 20
  * GET /me/links
  * With ?stamp=<id> for a counting stamp of mine that has no link from me yet: the form (one sentence, NOTE_MAX).
  * Then my links: for each, the other person, the sentence, the note to forward in a box that is easy to copy,
- * the link <origin>/r/<slug>, and what it brought (opens, clicks).
+ * while the stamp counts three ways to send that note (text message, WhatsApp, email; none once it no longer counts),
+ * the link <origin>/r/<slug> as a link that opens it, and what it brought (opens, clicks).
  * Then, for links others made about me: who made it and what it brought. This is the tree of who brought whom.
  * Then "From people you met": links by people I have a counting stamp with, about someone else.
  */

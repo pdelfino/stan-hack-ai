@@ -169,6 +169,42 @@ export function listMeetingsWithoutLink(db: Db, personId: string, now: number): 
   );
 }
 
+/** The three ways to send a note from a phone: a text message, WhatsApp and an email. */
+export interface SendAddresses {
+  sms: string;
+  whatsapp: string;
+  email: string;
+}
+
+/** A lone half of a surrogate pair makes encodeURIComponent throw: it becomes U+FFFD, the character a phone shows anyway. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+function encode(text: string): string {
+  return encodeURIComponent(text.replace(LONE_SURROGATE, "�"));
+}
+
+/**
+ * "<author> met <subject> in person", built from the claim (its first word, the subject, then the rest), never typed out.
+ */
+export function sendSubject(claim: string, authorName: string, subjectName: string): string {
+  const [verb = "", ...rest] = claim.split(" ");
+  return [authorName, verb, subjectName, ...rest].filter((part) => part !== "").join(" ");
+}
+
+/**
+ * The addresses that open a phone's messages, WhatsApp or mail with the note already written.
+ * Each is one of three fixed prefixes followed by encodeURIComponent output only: the note is the stored
+ * forward_note as it is (it already ends with the link), and nothing is added to it.
+ */
+export function sendAddresses(note: string, subject: string): SendAddresses {
+  const body = encode(note);
+  return {
+    sms: `sms:?&body=${body}`,
+    whatsapp: `https://wa.me/?text=${body}`,
+    email: `mailto:?subject=${encode(subject)}&body=${body}`,
+  };
+}
+
 /** One visit, unless the viewer is the author or the subject of the link (they do not count their own visits). */
 export async function recordVisit(
   db: Db,

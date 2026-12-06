@@ -22,6 +22,7 @@ When a page does not load, the app says so and offers "Try again". It loads agai
 - When the other phone does not have the app, the line says so after one minute, and the stamp works the same. The radio keeps listening: if the other phone comes later (its person pressed "The code matches" late), the measuring starts.
 - The radio stops when the page leaves the stamp, and after five minutes. Pressing "The code matches" does not stop it.
 - When the other phone is lost for a moment (its person left the app), the radio starts again on its own. Readings from a session already replaced are dropped.
+- On iOS 27.2 a touch crashed the app inside UIKit when the web view was made before the window. It is now made when the screen first shows it, and the UI test =ThomasUITests= taps the app to check. Fixed in the simulator; not yet tried on a phone.
 - It installs from Xcode only. It is not in the App Store.
 - Not tested between two phones yet. Until someone does, the measurement is built but not seen working.
 

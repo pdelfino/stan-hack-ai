@@ -132,10 +132,26 @@ final class StampPageTests: XCTestCase {
         XCTAssertEqual(id("https://thomas.pdelfino.workers.dev/stamps/abc?x=1"), "abc")
     }
 
-    func testTheLiveFragmentIsNotThePage() {
+    func testTheConfirmAddressKeepsTheStamp() {
+        // "The code matches" posts to /stamps/<id>/confirm. The radio must not restart for that.
+        XCTAssertEqual(id("https://thomas.pdelfino.workers.dev/stamps/abc/confirm"), "abc")
+        XCTAssertEqual(id("https://thomas.pdelfino.workers.dev/stamps/k2m4p6q7r3s5/confirm/"), "k2m4p6q7r3s5")
+    }
+
+    func testTheConfirmAddressOfAnotherOriginOrABadIdIsNoStamp() {
+        XCTAssertNil(id("https://example.com/stamps/abc/confirm"))
+        XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/a%2Fb/confirm"))
+        XCTAssertNil(id("https://thomas.pdelfino.workers.dev/x/abc/confirm"))
+    }
+
+    func testTheOtherAddressesUnderAStampAreNotThePage() {
         XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/abc/live"))
-        XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/abc/confirm"))
+        XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/abc/reject"))
         XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/abc/near"))
+        XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/abc/confirmx"))
+        XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/abc/confirm/x"))
+        XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/abc/near/token"))
+        XCTAssertNil(id("https://thomas.pdelfino.workers.dev/stamps/abc/near/distance"))
     }
 
     func testNoIdNoStamp() {
@@ -239,6 +255,102 @@ final class DistanceTrackerTests: XCTestCase {
         for _ in 0 ..< 4 { _ = tracker.add(metres: 150) }
         XCTAssertNil(tracker.add(metres: 150))
         XCTAssertEqual(tracker.latestCm, 15_000)
+    }
+}
+
+final class NearClockTests: XCTestCase {
+    private func steps(peerSeen: Bool) -> [NearClock.Step] {
+        [0, 59, 60, 61, 299, 300, 301].map { NearClock.decide(elapsed: $0, peerSeen: peerSeen) }
+    }
+
+    func testTheLimitsAreOneMinuteAndFiveMinutes() {
+        XCTAssertEqual(NearClock.peerWaitSeconds, 60)
+        XCTAssertEqual(NearClock.maxSeconds, 300)
+    }
+
+    func testWithoutThePeerTheStripSaysSoAfterSixtySecondsAndTheRadioGoesOn() {
+        XCTAssertEqual(steps(peerSeen: false),
+                       [.go, .go, .go, .waitingForPeer, .waitingForPeer, .waitingForPeer, .end])
+    }
+
+    func testWithThePeerItGoesOnUntilFiveMinutes() {
+        XCTAssertEqual(steps(peerSeen: true), [.go, .go, .go, .go, .go, .go, .end])
+    }
+
+    func testJustPastEachLimit() {
+        XCTAssertEqual(NearClock.decide(elapsed: 60.001, peerSeen: false), .waitingForPeer)
+        XCTAssertEqual(NearClock.decide(elapsed: 300.001, peerSeen: false), .end)
+        XCTAssertEqual(NearClock.decide(elapsed: 300.001, peerSeen: true), .end)
+    }
+
+    func testATimeThatIsNoNumberEnds() {
+        XCTAssertEqual(NearClock.decide(elapsed: .nan, peerSeen: true), .end)
+        XCTAssertEqual(NearClock.decide(elapsed: .infinity, peerSeen: false), .end)
+    }
+}
+
+final class ScanZoomTests: XCTestCase {
+    private func factor(_ mm: Double, _ fov: Double) -> Double {
+        ScanZoom.factor(minimumFocusDistanceMm: mm, fieldOfViewDegrees: fov)
+    }
+
+    func testTheNeededDistance() throws {
+        // A 50 mm code filling 40% of the width: 62.5 mm on each side of the middle, over tan(35 degrees).
+        let needed = try XCTUnwrap(ScanZoom.neededDistanceMm(fieldOfViewDegrees: 70))
+        XCTAssertEqual(needed, 62.5 / tan(35 * Double.pi / 180), accuracy: 1e-9)
+        XCTAssertEqual(needed, 89.26, accuracy: 0.01)
+    }
+
+    func testAFarFocusIsClampedToTwo() throws {
+        let needed = try XCTUnwrap(ScanZoom.neededDistanceMm(fieldOfViewDegrees: 70))
+        XCTAssertGreaterThan(200 / needed, 2.0)
+        XCTAssertEqual(factor(200, 70), 2.0)
+    }
+
+    func testATypicalFocusZoomsInByTheFormula() {
+        XCTAssertEqual(factor(100, 70), 100 / (62.5 / tan(35 * Double.pi / 180)), accuracy: 1e-9)
+        XCTAssertEqual(factor(100, 70), 1.12, accuracy: 0.01)
+    }
+
+    func testACloseFocusNeedsNoZoom() {
+        XCTAssertEqual(factor(20, 70), 1.0)
+        XCTAssertEqual(factor(89, 70), 1.0)
+    }
+
+    func testTheClamps() {
+        XCTAssertEqual(factor(10_000, 70), ScanZoom.largest)
+        XCTAssertEqual(factor(1, 70), ScanZoom.smallest)
+        XCTAssertEqual(factor(1000, 179), 2.0)
+        XCTAssertEqual(factor(1000, 1), 1.0)
+    }
+
+    func testAnUnknownDistanceGivesNoZoom() {
+        XCTAssertEqual(factor(-1, 70), 1.0)
+        XCTAssertEqual(factor(0, 70), 1.0)
+        XCTAssertEqual(factor(-200, 70), 1.0)
+        XCTAssertEqual(factor(.nan, 70), 1.0)
+        XCTAssertEqual(factor(.infinity, 70), 1.0)
+    }
+
+    func testABadFieldOfViewGivesNoZoom() {
+        for fov in [0, 0.99, 179.01, 180, 360, -70, .nan, .infinity, -.infinity] {
+            XCTAssertEqual(factor(200, fov), 1.0, "field of view \(fov)")
+            XCTAssertNil(ScanZoom.neededDistanceMm(fieldOfViewDegrees: fov))
+        }
+    }
+
+    func testTheCameraRangeIsKept() {
+        XCTAssertEqual(ScanZoom.fit(1.5, minAvailable: 1, maxAvailable: 16), 1.5)
+        XCTAssertEqual(ScanZoom.fit(2.0, minAvailable: 1, maxAvailable: 1.5), 1.5)
+        XCTAssertEqual(ScanZoom.fit(1.0, minAvailable: 1.2, maxAvailable: 4), 1.2)
+    }
+
+    func testABrokenCameraRangeLeavesTheCameraAsItIs() {
+        XCTAssertNil(ScanZoom.fit(1.5, minAvailable: 2, maxAvailable: 1))
+        XCTAssertNil(ScanZoom.fit(1.5, minAvailable: 0, maxAvailable: 4))
+        XCTAssertNil(ScanZoom.fit(1.5, minAvailable: .nan, maxAvailable: 4))
+        XCTAssertNil(ScanZoom.fit(1.5, minAvailable: 1, maxAvailable: .infinity))
+        XCTAssertNil(ScanZoom.fit(.nan, minAvailable: 1, maxAvailable: 4))
     }
 }
 

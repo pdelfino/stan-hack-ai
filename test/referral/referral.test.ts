@@ -1,0 +1,376 @@
+// The referral slice through the real entry point: who may make a link, what it says, and where its offer goes.
+import { describe, expect, it } from "vitest";
+import { CLAIM } from "../../src/brand";
+import { NOTE_MAX, STAMP_TTL_SECONDS } from "../../src/config";
+import { productClaimIn } from "../../src/domain/referrals";
+import type { Referral } from "../../src/types";
+import { makeApp, TEST_ORIGIN, type TestApp } from "../helpers/app";
+
+const STORE = "https://stan.store/bo";
+
+/** A host, Ana and Bo checked in at one event, and a counting stamp between Ana and Bo. */
+async function room(opts: { completed?: boolean; boUrl?: string | null } = {}) {
+  const app = await makeApp();
+  const host = await app.addPerson({ name: "Hana Host", root: true });
+  const ana = await app.addPerson({ name: "Ana Souza" });
+  const bo = await app.addPerson({ name: "Bo Chen", publicUrl: opts.boUrl === undefined ? STORE : opts.boUrl });
+  const event = await app.addEvent(host.person.id, { title: "Bread Night", city: "Toronto" });
+  await app.addCheckin(event.id, ana.person.id);
+  await app.addCheckin(event.id, bo.person.id);
+  const stamp = await app.addStamp(event.id, ana.person.id, bo.person.id, { completed: opts.completed });
+  return { app, host, ana, bo, event, stamp };
+}
+
+function referrals(app: TestApp): Promise<Referral[]> {
+  return app.db.all<Referral>("SELECT * FROM referrals ORDER BY created_at, id");
+}
+
+async function visits(app: TestApp, kind: string): Promise<number> {
+  const row = await app.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM visits WHERE kind = ?", kind);
+  return row?.n ?? 0;
+}
+
+/** Ana writes a link about Bo and returns it. */
+async function anaWrites(r: Awaited<ReturnType<typeof room>>, note = "We talked about sourdough starters for an hour.") {
+  const res = await r.app.request("/referrals", { as: r.ana.cookie, form: { stamp: r.stamp.id, note } });
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/me/links");
+  const found = (await referrals(r.app)).find((x) => x.author_id === r.ana.person.id);
+  if (!found) throw new Error("no referral written");
+  return found;
+}
+
+describe("POST /referrals: who may make a link", () => {
+  it("refuses a person outside the stamp with 403 and writes nothing", async () => {
+    const r = await room();
+    const carl = await r.app.addPerson({ name: "Carl" });
+    await r.app.addCheckin(r.event.id, carl.person.id);
+    const res = await r.app.request("/referrals", { as: carl.cookie, form: { stamp: r.stamp.id, note: "Lovely bread." } });
+    expect(res.status).toBe(403);
+    expect(await referrals(r.app)).toHaveLength(0);
+  });
+
+  it("refuses a request with no session with 403", async () => {
+    const r = await room();
+    const res = await r.app.request("/referrals", { form: { stamp: r.stamp.id, note: "Lovely bread." } });
+    expect(res.status).toBe(403);
+    expect(await referrals(r.app)).toHaveLength(0);
+  });
+
+  it("gives no link for a pending stamp", async () => {
+    const r = await room({ completed: false });
+    const res = await r.app.request("/referrals", { as: r.ana.cookie, form: { stamp: r.stamp.id, note: "Lovely bread." } });
+    expect(res.status).toBe(409);
+    expect(await referrals(r.app)).toHaveLength(0);
+  });
+
+  it("gives no link for an expired stamp", async () => {
+    const r = await room();
+    r.app.clock.now += STAMP_TTL_SECONDS + 1;
+    const res = await r.app.request("/referrals", { as: r.ana.cookie, form: { stamp: r.stamp.id, note: "Lovely bread." } });
+    expect(res.status).toBe(409);
+    expect(await referrals(r.app)).toHaveLength(0);
+  });
+
+  it("gives no link once the host removed a check-in of the stamp", async () => {
+    const r = await room();
+    await r.app.db.run("UPDATE checkins SET removed_at = ? WHERE person_id = ?", r.app.clock.now, r.bo.person.id);
+    const res = await r.app.request("/referrals", { as: r.ana.cookie, form: { stamp: r.stamp.id, note: "Lovely bread." } });
+    expect(res.status).toBe(409);
+    expect(await referrals(r.app)).toHaveLength(0);
+  });
+
+  it("gives one link per stamp per author, and the other person can still make theirs", async () => {
+    const r = await room();
+    await anaWrites(r);
+    const again = await r.app.request("/referrals", { as: r.ana.cookie, form: { stamp: r.stamp.id, note: "Again." } });
+    expect(again.status).toBe(409);
+    expect(await referrals(r.app)).toHaveLength(1);
+
+    const bo = await r.app.request("/referrals", { as: r.bo.cookie, form: { stamp: r.stamp.id, note: "Ana knows her flour." } });
+    expect(bo.status).toBe(303);
+    const rows = await referrals(r.app);
+    expect(rows).toHaveLength(2);
+    const boRow = rows.find((x) => x.author_id === r.bo.person.id);
+    expect(boRow?.subject_id).toBe(r.ana.person.id);
+  });
+
+  it("refuses a sentence longer than NOTE_MAX and shows the form again", async () => {
+    const r = await room();
+    const res = await r.app.request("/referrals", {
+      as: r.ana.cookie,
+      form: { stamp: r.stamp.id, note: "a".repeat(NOTE_MAX + 1) },
+    });
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain(`up to ${NOTE_MAX} characters`);
+    expect(html).toContain('action="/referrals"');
+    expect(await referrals(r.app)).toHaveLength(0);
+  });
+});
+
+describe("POST /referrals: the supporter's words", () => {
+  it("refuses a sentence that says verified, names the word, keeps what was typed and writes nothing", async () => {
+    const r = await room();
+    const note = "Bo is a verified baker.";
+    const res = await r.app.request("/referrals", { as: r.ana.cookie, form: { stamp: r.stamp.id, note } });
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain("may not say &quot;verified&quot;");
+    expect(html).toContain(note);
+    expect(await referrals(r.app)).toHaveLength(0);
+  });
+
+  it("refuses verified spelled with a Cyrillic look-alike letter", async () => {
+    const r = await room();
+    const note = "Bo is a verifiеd baker."; // Cyrillic small ie in place of the second e
+    const res = await r.app.request("/referrals", { as: r.ana.cookie, form: { stamp: r.stamp.id, note } });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("may not say &quot;verified&quot;");
+    expect(await referrals(r.app)).toHaveLength(0);
+  });
+
+  it("refuses certified, official and guaranteed and their forms", () => {
+    expect(productClaimIn("She is certified.")).toBe("certified");
+    expect(productClaimIn("Officially the best.")).toBe("officially");
+    expect(productClaimIn("A guarantee of taste.")).toBe("guarantee");
+    expect(productClaimIn("Self-certified cook.")).toBe("selfcertified");
+  });
+
+  it("accepts the supporter's own praise", async () => {
+    const r = await room();
+    const note = "I trust her taste, the most authentic cook I know";
+    expect(productClaimIn(note)).toBeNull();
+    const row = await anaWrites(r, note);
+    expect(row.note_raw).toBe(note);
+  });
+});
+
+describe("POST /referrals: the note to forward", () => {
+  it("uses the template with no key, and never calls the model", async () => {
+    const r = await room();
+    let calls = 0;
+    r.app.outbound.handler = () => {
+      calls += 1;
+      return new Response("{}", { status: 500 });
+    };
+    const row = await anaWrites(r);
+    expect(calls).toBe(0);
+    expect(row.note_source).toBe("template");
+    expect(row.forward_note).toContain("Bo Chen");
+    expect(row.forward_note.endsWith(`${TEST_ORIGIN}/r/${row.slug}`)).toBe(true);
+  });
+
+  it("uses the model with a key and a good answer, and the stored note ends with the link", async () => {
+    const r = await room();
+    r.app.env.OPENROUTER_API_KEY = "not-a-real-key";
+    const urls: string[] = [];
+    r.app.outbound.handler = (url) => {
+      urls.push(url);
+      return Response.json({
+        choices: [{ message: { content: "I met Bo Chen at Bread Night. We talked about sourdough starters." } }],
+      });
+    };
+    const row = await anaWrites(r);
+    expect(urls).toHaveLength(1);
+    expect(row.note_source).toBe("model");
+    expect(row.forward_note).toContain("sourdough starters");
+    expect(row.forward_note.endsWith(`${TEST_ORIGIN}/r/${row.slug}`)).toBe(true);
+  });
+});
+
+describe("GET /r/:slug: the public page", () => {
+  it("shows both names, the claim, the event and the sentence, and the offer to the stored link", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    const res = await r.app.request(`/r/${row.slug}`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("Ana Souza");
+    expect(html).toContain("Bo Chen");
+    expect(html).toContain(CLAIM);
+    expect(html).toContain("Bread Night");
+    expect(html).toContain("Toronto");
+    expect(html).toContain("We talked about sourdough starters for an hour.");
+    expect(html).toContain(`href="/r/${row.slug}/go"`);
+    expect(html).toContain("See Bo Chen on stan.store");
+  });
+
+  it("offers the subject's page when there is no stored link", async () => {
+    const r = await room({ boUrl: null });
+    const row = await anaWrites(r);
+    const html = await (await r.app.request(`/r/${row.slug}`)).text();
+    expect(html).toContain("See Bo Chen&#39;s page");
+  });
+
+  it("escapes a <script> in the sentence", async () => {
+    const r = await room();
+    const row = await anaWrites(r, "<script>alert(1)</script> bakes well");
+    const html = await (await r.app.request(`/r/${row.slug}`)).text();
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+
+  it("writes one open visit for a stranger, and none for the author or the subject", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    await r.app.request(`/r/${row.slug}`, { as: r.ana.cookie });
+    await r.app.request(`/r/${row.slug}`, { as: r.bo.cookie });
+    expect(await visits(r.app, "open")).toBe(0);
+    await r.app.request(`/r/${row.slug}`);
+    expect(await visits(r.app, "open")).toBe(1);
+    expect(await visits(r.app, "click_offer")).toBe(0);
+  });
+
+  it("shows no offer once the stamp was voided by a removed check-in", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    await r.app.db.run("UPDATE checkins SET removed_at = ? WHERE person_id = ?", r.app.clock.now, r.ana.person.id);
+    const html = await (await r.app.request(`/r/${row.slug}`)).text();
+    expect(html).toContain("This meeting no longer counts.");
+    expect(html).not.toContain(`/r/${row.slug}/go`);
+  });
+
+  it("shows no offer once the stamp expired, or a person was removed", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    r.app.clock.now += STAMP_TTL_SECONDS + 1;
+    expect(await (await r.app.request(`/r/${row.slug}`)).text()).not.toContain(`/r/${row.slug}/go`);
+
+    const s = await room();
+    const other = await anaWrites(s);
+    await s.app.db.run("UPDATE people SET removed_at = ? WHERE id = ?", s.app.clock.now, s.bo.person.id);
+    const html = await (await s.app.request(`/r/${other.slug}`)).text();
+    expect(html).toContain("This meeting no longer counts.");
+    expect(html).not.toContain(`/r/${other.slug}/go`);
+  });
+
+  it("answers 404 for an unknown slug", async () => {
+    const r = await room();
+    expect((await r.app.request("/r/nothing-here")).status).toBe(404);
+  });
+});
+
+describe("GET /r/:slug/go: the offer", () => {
+  it("writes one click_offer and redirects with 302 to the stored link", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    const res = await r.app.request(`/r/${row.slug}/go`);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(STORE);
+    expect(await visits(r.app, "click_offer")).toBe(1);
+  });
+
+  it("ignores ?to= and still redirects to the stored link", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    const res = await r.app.request(`/r/${row.slug}/go?to=https://evil.example`);
+    expect(res.headers.get("location")).toBe(STORE);
+  });
+
+  it("goes to the subject's page when there is no stored link", async () => {
+    const r = await room({ boUrl: null });
+    const row = await anaWrites(r);
+    const res = await r.app.request(`/r/${row.slug}/go`);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(`/p/${r.bo.person.slug}`);
+  });
+
+  it("writes no click for the author", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    await r.app.request(`/r/${row.slug}/go`, { as: r.ana.cookie });
+    expect(await visits(r.app, "click_offer")).toBe(0);
+  });
+
+  it("never sends a friend to the stored link once the stamp no longer counts", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    await r.app.db.run("UPDATE checkins SET removed_at = ? WHERE person_id = ?", r.app.clock.now, r.bo.person.id);
+    const res = await r.app.request(`/r/${row.slug}/go`);
+    expect(res.headers.get("location")).toBe(`/p/${r.bo.person.slug}`);
+    expect(await visits(r.app, "click_offer")).toBe(0);
+  });
+});
+
+describe("GET /me/links", () => {
+  it("asks for a session", async () => {
+    const r = await room();
+    expect((await r.app.request("/me/links")).status).toBe(403);
+  });
+
+  it("shows the form for a counting stamp of mine with no link yet, and not after the link exists", async () => {
+    const r = await room();
+    const before = await (await r.app.request(`/me/links?stamp=${r.stamp.id}`, { as: r.ana.cookie })).text();
+    expect(before).toContain("One sentence about meeting Bo Chen");
+    expect(before).toContain(`value="${r.stamp.id}"`);
+
+    const row = await anaWrites(r);
+    const after = await (await r.app.request(`/me/links?stamp=${r.stamp.id}`, { as: r.ana.cookie })).text();
+    expect(after).not.toContain("One sentence about meeting");
+    expect(after).toContain("You already have a link for this meeting.");
+    expect(after).toContain(`${TEST_ORIGIN}/r/${row.slug}`);
+    expect(after).toContain('class="copy"');
+    expect(after).toContain("opened 0 times, 0 clicks");
+  });
+
+  it("shows no form for a pending stamp or for someone else's stamp", async () => {
+    const r = await room({ completed: false });
+    const mine = await (await r.app.request(`/me/links?stamp=${r.stamp.id}`, { as: r.ana.cookie })).text();
+    expect(mine).not.toContain("One sentence about meeting");
+    const carl = await r.app.addPerson({ name: "Carl" });
+    const theirs = await (await r.app.request(`/me/links?stamp=${r.stamp.id}`, { as: carl.cookie })).text();
+    expect(theirs).not.toContain("One sentence about meeting");
+  });
+
+  it("shows what others wrote about me, with what it brought", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    await r.app.request(`/r/${row.slug}`);
+    await r.app.request(`/r/${row.slug}/go`);
+    const html = await (await r.app.request("/me/links", { as: r.bo.cookie })).text();
+    expect(html).toContain("What others wrote about you");
+    expect(html).toContain("Ana Souza</a> wrote:");
+    expect(html).toContain("opened 1 time, 1 click");
+  });
+
+  it("lists, under From people you met, a link by someone I met about a third person, and not links by strangers", async () => {
+    const r = await room();
+    // Bo met Cleo too, and wrote about her.
+    const cleo = await r.app.addPerson({ name: "Cleo Park" });
+    await r.app.addCheckin(r.event.id, cleo.person.id);
+    const boCleo = await r.app.addStamp(r.event.id, r.bo.person.id, cleo.person.id);
+    const res = await r.app.request("/referrals", {
+      as: r.bo.cookie,
+      form: { stamp: boCleo.id, note: "Cleo runs the best pottery class in town." },
+    });
+    expect(res.status).toBe(303);
+    // Dev, whom Ana never met, met Cleo and wrote about her.
+    const dev = await r.app.addPerson({ name: "Dev Stranger" });
+    await r.app.addCheckin(r.event.id, dev.person.id);
+    const devCleo = await r.app.addStamp(r.event.id, dev.person.id, cleo.person.id);
+    expect(
+      (
+        await r.app.request("/referrals", { as: dev.cookie, form: { stamp: devCleo.id, note: "Cleo glazes like nobody." } })
+      ).status,
+    ).toBe(303);
+
+    const rows = await referrals(r.app);
+    const byBo = rows.find((x) => x.author_id === r.bo.person.id);
+    const byDev = rows.find((x) => x.author_id === dev.person.id);
+    const html = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    const from = html.slice(html.indexOf("From people you met"));
+    expect(from).toContain(`/r/${byBo?.slug}`);
+    expect(from).toContain("Cleo runs the best pottery class in town.");
+    expect(html).not.toContain(`/r/${byDev?.slug}`);
+    expect(html).not.toContain("Dev Stranger");
+  });
+
+  it("does not list, under From people you met, a link about me", async () => {
+    const r = await room();
+    await r.app.request("/referrals", { as: r.bo.cookie, form: { stamp: r.stamp.id, note: "Ana knows her flour." } });
+    const html = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    const from = html.slice(html.indexOf("From people you met"));
+    expect(from).not.toContain("Ana knows her flour.");
+  });
+});

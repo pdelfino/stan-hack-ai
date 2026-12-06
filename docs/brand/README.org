@@ -1,0 +1,20 @@
+#+TITLE: The logo of Thomas
+
+The logo is the app's own rubber stamp: a double frame, a little askew, around a T. It was picked by Pedro on 2026-DECEMBER-05 from three drafts (the stamp, the twins, the seal).
+
+The mark is drawn with paths only, so it needs no font and looks the same everywhere. The pictures with words were rendered from it with a headless browser on a Mac (the words are set in Iowan Old Style).
+
+| File | What it is | Used by |
+|------+------------+---------|
+| =thomas-mark.svg= | The mark alone, in the stamp red | The source of every other file |
+| =thomas-mark-ink.svg= | The mark alone, in ink | The page header draws the same shape |
+| =thomas-mark-1024.png= | The mark alone, on nothing, 1024 pixels | Slides |
+| =apple-touch-icon.png= | The mark on paper, 180 pixels | Served at =/apple-touch-icon.png= (bookmarks and share sheets on a phone) |
+| =icon-512.png= | The same, 512 pixels | Wherever a square picture is asked for |
+| =og.png= | Mark, name and one line, 1200 by 630 | Served at =/og.png=: the picture a messaging app shows next to a link |
+| =thomas-lockup.png= | Mark and name, wide | The README, slides |
+| =devpost-thumbnail.png= | Mark, name and one line, 3 by 2 | The Devpost page |
+
+Colours: paper =#f5f0e6=, ink =#1a1714=, stamp red =#c0341d=. On a page the red belongs to the badge, so the header draws the mark in ink.
+
+Thomas has no app to install on purpose: it is a web page, so a person at the door only scans a code. It has no web app manifest either. A page added to a phone's home screen runs apart from the browser, and a code scanned with the camera opens in the browser, where that person would be a stranger.

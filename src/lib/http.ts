@@ -24,13 +24,14 @@ const FORM_MAX_BYTES = 64 * 1024;
 /**
  * The fields of a form post (application/x-www-form-urlencoded), each value trimmed. No body or another type gives {}.
  * A field sent twice keeps its last value. A body over 64 KB, counted in bytes, gives {}: the body is read
- * piece by piece and the reading stops at the piece that passes the limit.
+ * piece by piece, and past the limit each piece is thrown away as it comes.
  */
 export async function readForm(req: Request): Promise<Record<string, string>> {
   const fields: Record<string, string> = {};
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (type !== "application/x-www-form-urlencoded") return fields;
-  // A length the sender declares over the limit is refused without reading. A smaller one is not trusted: the bytes are counted below.
+  // A length the sender declares over the limit is refused with the body left untouched (the server then deals
+  // with it itself). A smaller length is not trusted: the bytes are counted below.
   if (Number(req.headers.get("content-length") ?? "0") > FORM_MAX_BYTES) return fields;
   const text = await bodyText(req, FORM_MAX_BYTES);
   if (text === null) return fields;
@@ -43,8 +44,9 @@ export async function readForm(req: Request): Promise<Record<string, string>> {
 
 /**
  * The body as text (UTF-8), read piece by piece. No body is "". null when the body is over maxBytes or cannot be read.
- * The piece that passes the limit is dropped, the rest is never read, and what was read before it is let go:
- * no more than maxBytes of a body is ever kept.
+ * A body over the limit is still read to its end, each piece thrown away as it comes, so no more than maxBytes is
+ * ever held. It is never cut short with reader.cancel(): under wrangler dev a body dropped half-way made the next
+ * request to the server fail (503, for the next form from any sender).
  */
 async function bodyText(req: Request, maxBytes: number): Promise<string | null> {
   if (req.body === null) return "";
@@ -52,22 +54,30 @@ async function bodyText(req: Request, maxBytes: number): Promise<string | null> 
   const decoder = new TextDecoder();
   let text = "";
   let bytes = 0;
+  let tooLarge = false;
   try {
     const reader = req.body.getReader();
-    let piece = await reader.read();
-    while (!piece.done) {
-      bytes += piece.value.byteLength;
-      if (bytes > maxBytes) {
-        // Tells the sender's side to stop. Not awaited: the answer is the same whatever comes of it.
-        reader.cancel().catch(() => {});
-        return null;
+    try {
+      let piece = await reader.read();
+      while (!piece.done) {
+        if (!tooLarge) {
+          bytes += piece.value.byteLength;
+          if (bytes > maxBytes) {
+            // From here on nothing is kept: what was read is let go and every later piece is only passed over.
+            tooLarge = true;
+            text = "";
+          } else {
+            text += decoder.decode(piece.value, { stream: true });
+          }
+        }
+        piece = await reader.read();
       }
-      text += decoder.decode(piece.value, { stream: true });
-      piece = await reader.read();
+    } finally {
+      reader.releaseLock();
     }
-    return text + decoder.decode();
+    return tooLarge ? null : text + decoder.decode();
   } catch {
-    // A body that was already read, or a connection that broke.
+    // A body that was already read, or a connection that broke: half a form is not a form.
     return null;
   }
 }

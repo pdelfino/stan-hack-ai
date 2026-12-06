@@ -10,7 +10,7 @@ import {
   withSecurityHeaders,
 } from "../../src/lib/http";
 import { h } from "../../src/ui/html";
-import { TEST_ORIGIN } from "../helpers/app";
+import { makeApp, TEST_ORIGIN } from "../helpers/app";
 
 function post(headers: Record<string, string>, body?: string): Request {
   return new Request(`${TEST_ORIGIN}/host`, { method: "POST", headers, body });
@@ -18,16 +18,19 @@ function post(headers: Record<string, string>, body?: string): Request {
 
 /**
  * A form post whose body arrives piece by piece, the way a body arrives from the network, with no Content-Length.
- * asked() is how many pieces the reader made the sender produce; stopped() is true once the reader told it to stop.
+ * asked() is how many pieces the reader made the sender produce. ended() is true once the reader has taken the
+ * body to its end. stopped() is true if the reader cut the body short instead.
  */
-function postInPieces(pieces: Iterable<Uint8Array>): { req: Request; asked: () => number; stopped: () => boolean } {
+function postInPieces(pieces: Iterable<Uint8Array>): { req: Request; asked: () => number; ended: () => boolean; stopped: () => boolean } {
   const source = pieces[Symbol.iterator]();
   let asked = 0;
+  let ended = false;
   let stopped = false;
   const body = new ReadableStream<Uint8Array>({
     pull(controller) {
       const next = source.next();
       if (next.done) {
+        ended = true;
         controller.close();
         return;
       }
@@ -45,7 +48,13 @@ function postInPieces(pieces: Iterable<Uint8Array>): { req: Request; asked: () =
     body,
     duplex: "half",
   };
-  return { req: new Request(`${TEST_ORIGIN}/host`, init), asked: () => asked, stopped: () => stopped };
+  return { req: new Request(`${TEST_ORIGIN}/host`, init), asked: () => asked, ended: () => ended, stopped: () => stopped };
+}
+
+/** "note=" and then pieces of 16 KB: a form body that is too large, handed out one piece at a time. */
+function* largeBody(pieces: number): Generator<Uint8Array> {
+  yield new TextEncoder().encode("note=");
+  for (let i = 0; i < pieces; i++) yield new Uint8Array(16 * 1024).fill(97);
 }
 
 const KB_64 = 64 * 1024;
@@ -138,18 +147,39 @@ describe("readForm", () => {
     expect(Object.getPrototypeOf(form)).toBe(Object.prototype);
   });
 
-  it("stops reading a body with no Content-Length as soon as it is over 64 KB", async () => {
-    // "note=" and then 1000 pieces of 16 KB: 16 MB in all.
-    function* pieces(): Generator<Uint8Array> {
-      yield new TextEncoder().encode("note=");
-      for (let i = 0; i < 1000; i++) yield new Uint8Array(16 * 1024).fill(97);
-    }
-    const sent = postInPieces(pieces());
+  it("reads a body over 64 KB with no Content-Length to its end, never cuts it short, and gives {}", async () => {
+    // 16 MB in all: "note=" and 1000 pieces.
+    const sent = postInPieces(largeBody(1000));
     expect(sent.req.headers.get("content-length")).toBeNull();
     expect(await readForm(sent.req)).toEqual({});
-    // The fifth piece passes 64 KB. A stream keeps a piece or two ready ahead of its reader, and no more.
-    expect(sent.asked()).toBeLessThanOrEqual(8);
-    expect(sent.stopped()).toBe(true);
+    // Under wrangler dev a body cut short (reader.cancel) made the next request fail. So every piece is taken.
+    expect(sent.asked()).toBe(1001);
+    expect(sent.ended()).toBe(true);
+    expect(sent.stopped()).toBe(false);
+    // And the reader is let go of: the body is finished and free.
+    expect(sent.req.bodyUsed).toBe(true);
+    expect(sent.req.body?.locked).toBe(false);
+  });
+
+  it("still answers the next form and the next page after a body that was too large", async () => {
+    const app = await makeApp();
+    const sent = postInPieces(largeBody(13));
+    expect(await readForm(sent.req)).toEqual({});
+    expect(sent.ended()).toBe(true);
+    expect(await readForm(post(FORM, "name=++Ana+Souza++&link=instagram.com%2Fana"))).toEqual({ name: "Ana Souza", link: "instagram.com/ana" });
+    expect(await readForm(postInPieces([new TextEncoder().encode("name=Ana")]).req)).toEqual({ name: "Ana" });
+    expect((await app.request("/")).status).toBe(200);
+  });
+
+  it("gives {} for a body that breaks half-way, never half a form", async () => {
+    function* pieces(): Generator<Uint8Array> {
+      yield new TextEncoder().encode("name=Ana&note=");
+      throw new Error("the connection broke");
+    }
+    const sent = postInPieces(pieces());
+    expect(await readForm(sent.req)).toEqual({});
+    expect(sent.asked()).toBe(1);
+    expect(sent.req.body?.locked).toBe(false);
   });
 
   it("counts the limit in bytes, not in characters", async () => {

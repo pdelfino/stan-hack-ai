@@ -18,30 +18,58 @@ export function redirect(location: string, setCookie?: string): Response {
   return new Response(null, { status: 303, headers });
 }
 
-/** A form of this app is a few short fields. A body larger than this is not one of ours. */
+/** A form of this app is a few short fields. A body larger than this, counted in bytes, is not one of ours. */
 const FORM_MAX_BYTES = 64 * 1024;
 
 /**
  * The fields of a form post (application/x-www-form-urlencoded), each value trimmed. No body or another type gives {}.
- * A field sent twice keeps its last value. A body over 64 KB gives {}.
+ * A field sent twice keeps its last value. A body over 64 KB, counted in bytes, gives {}: the body is read
+ * piece by piece and the reading stops at the piece that passes the limit.
  */
 export async function readForm(req: Request): Promise<Record<string, string>> {
   const fields: Record<string, string> = {};
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (type !== "application/x-www-form-urlencoded") return fields;
+  // A length the sender declares over the limit is refused without reading. A smaller one is not trusted: the bytes are counted below.
   if (Number(req.headers.get("content-length") ?? "0") > FORM_MAX_BYTES) return fields;
-  let text: string;
-  try {
-    text = await req.text();
-  } catch {
-    return fields;
-  }
-  if (text.length > FORM_MAX_BYTES) return fields;
+  const text = await bodyText(req, FORM_MAX_BYTES);
+  if (text === null) return fields;
   for (const [name, value] of new URLSearchParams(text)) {
     if (name === "__proto__") continue;
     fields[name] = value.trim();
   }
   return fields;
+}
+
+/**
+ * The body as text (UTF-8), read piece by piece. No body is "". null when the body is over maxBytes or cannot be read.
+ * The piece that passes the limit is dropped, the rest is never read, and what was read before it is let go:
+ * no more than maxBytes of a body is ever kept.
+ */
+async function bodyText(req: Request, maxBytes: number): Promise<string | null> {
+  if (req.body === null) return "";
+  // One decoder for the whole body: a character cut in two by the end of a piece is put back together.
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  try {
+    const reader = req.body.getReader();
+    let piece = await reader.read();
+    while (!piece.done) {
+      bytes += piece.value.byteLength;
+      if (bytes > maxBytes) {
+        // Tells the sender's side to stop. Not awaited: the answer is the same whatever comes of it.
+        reader.cancel().catch(() => {});
+        return null;
+      }
+      text += decoder.decode(piece.value, { stream: true });
+      piece = await reader.read();
+    }
+    return text + decoder.decode();
+  } catch {
+    // A body that was already read, or a connection that broke.
+    return null;
+  }
 }
 
 const ERROR_TITLES: Record<number, string> = {

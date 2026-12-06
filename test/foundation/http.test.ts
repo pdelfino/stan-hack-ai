@@ -16,6 +16,40 @@ function post(headers: Record<string, string>, body?: string): Request {
   return new Request(`${TEST_ORIGIN}/host`, { method: "POST", headers, body });
 }
 
+/**
+ * A form post whose body arrives piece by piece, the way a body arrives from the network, with no Content-Length.
+ * asked() is how many pieces the reader made the sender produce; stopped() is true once the reader told it to stop.
+ */
+function postInPieces(pieces: Iterable<Uint8Array>): { req: Request; asked: () => number; stopped: () => boolean } {
+  const source = pieces[Symbol.iterator]();
+  let asked = 0;
+  let stopped = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const next = source.next();
+      if (next.done) {
+        controller.close();
+        return;
+      }
+      asked += 1;
+      controller.enqueue(next.value);
+    },
+    cancel() {
+      stopped = true;
+    },
+  });
+  // Node asks for "duplex" when a body is a stream.
+  const init: RequestInit & { duplex: "half" } = {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+    duplex: "half",
+  };
+  return { req: new Request(`${TEST_ORIGIN}/host`, init), asked: () => asked, stopped: () => stopped };
+}
+
+const KB_64 = 64 * 1024;
+
 describe("respondHtml", () => {
   it("is text/html in UTF-8, never cached, 200 unless told otherwise", async () => {
     const res = respondHtml(h`<p>${"hello"}</p>`);
@@ -102,6 +136,62 @@ describe("readForm", () => {
     expect(form).toEqual({ name: "Ana" });
     expect(({} as Record<string, unknown>).x).toBeUndefined();
     expect(Object.getPrototypeOf(form)).toBe(Object.prototype);
+  });
+
+  it("stops reading a body with no Content-Length as soon as it is over 64 KB", async () => {
+    // "note=" and then 1000 pieces of 16 KB: 16 MB in all.
+    function* pieces(): Generator<Uint8Array> {
+      yield new TextEncoder().encode("note=");
+      for (let i = 0; i < 1000; i++) yield new Uint8Array(16 * 1024).fill(97);
+    }
+    const sent = postInPieces(pieces());
+    expect(sent.req.headers.get("content-length")).toBeNull();
+    expect(await readForm(sent.req)).toEqual({});
+    // The fifth piece passes 64 KB. A stream keeps a piece or two ready ahead of its reader, and no more.
+    expect(sent.asked()).toBeLessThanOrEqual(8);
+    expect(sent.stopped()).toBe(true);
+  });
+
+  it("counts the limit in bytes, not in characters", async () => {
+    // "é" is one character and two bytes: 40 005 characters, 80 005 bytes.
+    const body = `note=${"é".repeat(40_000)}`;
+    expect(body.length).toBeLessThan(KB_64);
+    expect(new TextEncoder().encode(body).byteLength).toBeGreaterThan(KB_64);
+    expect(await readForm(post(FORM, body))).toEqual({});
+  });
+
+  it("takes a body of exactly 64 KB and refuses one byte more", async () => {
+    const fits = `note=${"a".repeat(KB_64 - 5)}`;
+    expect((await readForm(post(FORM, fits))).note).toHaveLength(KB_64 - 5);
+    expect(await readForm(post(FORM, `${fits}a`))).toEqual({});
+    // The same in characters of three bytes: 21 844 of them and "n=" are 65 534 bytes, one more is 65 537.
+    expect((await readForm(post(FORM, `n=${"€".repeat(21_844)}`))).n).toHaveLength(21_844);
+    expect(await readForm(post(FORM, `n=${"€".repeat(21_845)}`))).toEqual({});
+  });
+
+  it("refuses a Content-Length over 64 KB without reading the body", async () => {
+    const req = post({ ...FORM, "content-length": "70000" }, "name=Ana");
+    expect(await readForm(req)).toEqual({});
+    expect(req.bodyUsed).toBe(false);
+  });
+
+  it("does not trust a Content-Length that says the body is small", async () => {
+    expect(await readForm(post({ ...FORM, "content-length": "8" }, `note=${"a".repeat(70_000)}`))).toEqual({});
+  });
+
+  it("reads a form that arrives in pieces, even when a piece ends in the middle of a character", async () => {
+    const bytes = new TextEncoder().encode("name=++Zoé+Müller++&link=instagram.com%2Fzoe");
+    // 0xC3 is the first of the two bytes of "é". The first piece ends between them, the second between the two bytes of "ü".
+    const cut = bytes.indexOf(0xc3) + 1;
+    const sent = postInPieces([bytes.slice(0, cut), bytes.slice(cut, cut + 4), bytes.slice(cut + 4)]);
+    expect(await readForm(sent.req)).toEqual({ name: "Zoé Müller", link: "instagram.com/zoe" });
+    expect(sent.asked()).toBe(3);
+  });
+
+  it("gives {} for a body that was already read", async () => {
+    const req = post(FORM, "name=Ana");
+    await req.text();
+    expect(await readForm(req)).toEqual({});
   });
 });
 

@@ -49,6 +49,7 @@ describe("GET /s/:code with a fresh code", () => {
       eventId: event.id,
       showerId: ana.person.id,
       scannerId: bruno.person.id,
+      nonce: ticket.split(".")[4],
     });
     const asTicket = { kind: "stamp_ticket" as const, now: app.clock.now, maxAgeSeconds: TICKET_MAX_AGE_SECONDS };
     expect(await verifyCode(TEST_SECRET, ticket, asTicket)).toMatchObject({ ok: true, eventId: event.id, iat: app.clock.now });

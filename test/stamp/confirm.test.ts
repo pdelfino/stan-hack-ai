@@ -466,7 +466,8 @@ describe("POST /stamps/:stamp/reject", () => {
       expect(res.status).toBe(303);
       expect(res.headers.get("location")).toBe(`/e/${event.id}`);
       expect(await allStamps(app)).toEqual([]);
-      // Nothing is left of it: the two can start again.
+      // Nothing is left of it: the two can start again, with a new scan a moment later.
+      app.clock.now += 3;
       expect((await started(app, ana, bruno, event.id)).id).not.toBe(stamp.id);
     }
   });

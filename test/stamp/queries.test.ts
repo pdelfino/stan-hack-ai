@@ -12,11 +12,13 @@ import {
   countQueries,
   type Guest,
   guestAt,
+  justBefore,
   reject,
   removeCheckin,
   room,
   scanPath,
   startedFrom,
+  WRITES_A_STAMP,
 } from "./helpers";
 
 const BUDGET = 12;
@@ -137,6 +139,41 @@ const CASES: Record<string, Case> = {
     return async () => {
       const res = await crowd.app.request("/s", { as: crowd.dora.cookie, form: { ticket } });
       expect(res.status).toBe(303);
+      return res;
+    };
+  },
+  "POST /s, a second scan that carries on with the pending stamp": async (crowd) => {
+    const { app, dora, path } = crowd;
+    const ticket = await scanPath(app, path, dora);
+    expect((await app.request("/s", { as: dora.cookie, form: { ticket } })).status).toBe(303);
+    app.clock.now += 1;
+    const scannedAgain = await scanPath(app, path, dora);
+    return async () => {
+      const res = await app.request("/s", { as: dora.cookie, form: { ticket: scannedAgain } });
+      expect(res.status).toBe(303);
+      return res;
+    };
+  },
+  "POST /s, a ticket that was used before": async (crowd) => {
+    const { app, dora, path } = crowd;
+    const ticket = await scanPath(app, path, dora);
+    expect((await app.request("/s", { as: dora.cookie, form: { ticket } })).status).toBe(303);
+    return async () => {
+      const res = await app.request("/s", { as: dora.cookie, form: { ticket } });
+      expect(res.status).toBe(400);
+      return res;
+    };
+  },
+  // The longest way through POST /s: the check passes, the write refuses, and the check runs again to name the rule.
+  "POST /s, the event closes between the check and the write": async (crowd) => {
+    const { app, dora, event, path } = crowd;
+    const ticket = await scanPath(app, path, dora);
+    // The host's own write goes straight to the database: it is not a query of the request that is counted.
+    const run = app.db.run.bind(app.db);
+    justBefore(app, WRITES_A_STAMP, () => run("UPDATE events SET closes_at = ? WHERE id = ?", app.clock.now, event.id));
+    return async () => {
+      const res = await app.request("/s", { as: dora.cookie, form: { ticket } });
+      expect(res.status).toBe(409);
       return res;
     };
   },

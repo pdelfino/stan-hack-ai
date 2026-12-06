@@ -43,6 +43,7 @@ const OLD_CODE = `This code is too old. A code works for ${CODE_MAX_AGE_SECONDS}
 const BAD_TICKET = "This form is not valid. Scan their code again.";
 const OLD_TICKET = `This took too long. After a scan you have ${minutes(TICKET_MAX_AGE_SECONDS)} minutes. Scan their code again.`;
 const OTHER_ACCOUNT = "This form was made for another account. Scan their code again.";
+const SPENT_TICKET = "This page is too old. Scan the code again.";
 const RAN_OUT = `This stamp ran out of time. Both people have ${minutes(PENDING_STAMP_SECONDS)} minutes to confirm. Scan again.`;
 const NO_LONGER_COUNTS = "This meeting no longer counts.";
 const PAGE_SHOWS_IT = "Your page now shows it.";
@@ -83,6 +84,8 @@ function say(refusal: stamps.Refusal, meId: string | null): { status: number; se
       return { status: 403, sentence: mine ? "The host removed this account from this event." : OTHER_NOT_IN };
     case "already_stamped":
       return { status: 409, sentence: "You two already have a stamp from this event." };
+    case "ticket_spent":
+      return { status: 400, sentence: SPENT_TICKET };
     case "hour_limit":
       return { status: 429, sentence: limitSentence(mine, STAMPS_PER_HOUR, "an hour") };
     case "day_limit":
@@ -349,6 +352,9 @@ export const scanLanding: Handler = async (_req, ctx, params) => {
  * Verifies the ticket and every rule above, then creates the pending stamp (a_id: who showed, b_id: me).
  * A pending stamp between the same two people at this event that is still alive is reused, not duplicated.
  * Redirects to /stamps/:stamp. A broken rule gives a page that names the rule in one sentence.
+ * A ticket works once: its signature is written to spent_tickets in the same batch that starts the stamp, so
+ * the same ticket sent again writes nothing and answers 400, also after "This is not who I met" deleted the stamp.
+ * To carry on with a pending stamp, a person scans again: every scan gives a new ticket.
  */
 export const startStamp: Handler = async (req, ctx) => {
   const now = ctx.now();
@@ -359,12 +365,11 @@ export const startStamp: Handler = async (req, ctx) => {
   if (me === null) return refusalPage(ctx, 403, CHECK_IN_FIRST);
   if (ticket.scannerId !== me.id) return refusalPage(ctx, 403, OTHER_ACCOUNT);
 
-  const result = await stamps.startStamp(ctx.db, {
-    eventId: ticket.eventId,
-    showerId: ticket.showerId,
-    scannerId: me.id,
-    now,
-  });
+  const result = await stamps.startStamp(
+    ctx.db,
+    { eventId: ticket.eventId, showerId: ticket.showerId, scannerId: me.id, now },
+    ticket.nonce,
+  );
   if (!result.ok) return refusalFor(ctx, result.refusal, ticket.eventId);
   return redirect(`/stamps/${result.stamp.id}`);
 };

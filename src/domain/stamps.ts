@@ -5,6 +5,7 @@
 //   - one stamp per pair per event (stamps.pair_key);
 //   - STAMPS_PER_HOUR and STAMPS_PER_DAY, counted on the stamp rows a person is part of, by created_at;
 //   - a pending stamp older than PENDING_STAMP_SECONDS is void: it does not block a new one and cannot be confirmed;
+//   - a ticket works once: it is spent (spent_tickets) in the same batch that starts the stamp;
 //   - a row is never changed after both people confirmed.
 //
 // Two requests can arrive together, and a host can remove a person or close the event at any moment.
@@ -20,9 +21,9 @@ import {
   TICKET_MAX_AGE_SECONDS,
 } from "../config";
 import { type CodeRefusal, currentStep, signCode, verifyCode } from "../lib/codes";
-import { personColumns } from "../lib/db";
+import { isUniqueViolation, personColumns } from "../lib/db";
 import { newId } from "../lib/ids";
-import type { Db, EventRow, Person, Stamp } from "../types";
+import type { Db, EventRow, Person, SqlValue, Stamp } from "../types";
 import { getEvent, isEventOpen, pairKey } from "./read";
 
 const HOUR_SECONDS = 3600;
@@ -65,6 +66,7 @@ export type Rule =
   | "not_checked_in"
   | "removed_from_event"
   | "already_stamped"
+  | "ticket_spent"
   | "hour_limit"
   | "day_limit"
   | "not_found"
@@ -128,7 +130,13 @@ export async function stampTicket(secret: string, people: TicketPeople, now: num
   });
 }
 
-export type ReadTicket = ({ ok: true } & TicketPeople) | { ok: false; reason: CodeRefusal };
+export type ReadTicket =
+  | ({
+      ok: true;
+      /** The signature of the ticket, its last part: what startStamp writes to spent_tickets when the ticket is used. */
+      nonce: string;
+    } & TicketPeople)
+  | { ok: false; reason: CodeRefusal };
 
 /** Reads a ticket. Refused when it is older than TICKET_MAX_AGE_SECONDS, of another kind, changed, or not ours. */
 export async function readStampTicket(secret: string, ticket: string, now: number): Promise<ReadTicket> {
@@ -141,6 +149,8 @@ export async function readStampTicket(secret: string, ticket: string, now: numbe
     eventId: result.eventId,
     showerId: result.personId.slice(0, half),
     scannerId: result.personId.slice(half),
+    // A verified ticket has five parts, and the last one is its signature.
+    nonce: ticket.slice(ticket.lastIndexOf(".") + 1),
   };
 }
 
@@ -354,64 +364,95 @@ export async function checkStart(db: Db, input: StartInput): Promise<StartCheck>
 }
 
 /**
+ * The rules about the event and the two people, as the FROM and WHERE of a statement.
+ * Five values: who showed the code, who scanned it, the event, now, now.
+ */
+const THE_PAIR_MAY_STAMP = `
+  FROM events e
+  JOIN people pa ON pa.id = ? AND pa.removed_at IS NULL
+  JOIN people pb ON pb.id = ? AND pb.removed_at IS NULL AND pb.id <> pa.id
+  JOIN checkins ca ON ca.event_id = e.id AND ca.person_id = pa.id AND ca.removed_at IS NULL
+  JOIN checkins cb ON cb.event_id = e.id AND cb.person_id = pb.id AND cb.removed_at IS NULL
+  WHERE e.id = ? AND e.opens_at <= ? AND e.closes_at > ?`;
+
+/**
+ * Both people are under both limits. Eight values: an hour ago and the hourly limit, twice,
+ * then a day ago and the daily limit, twice.
+ */
+const UNDER_THE_LIMITS = `
+        (SELECT count(*) FROM stamps s WHERE (s.a_id = pa.id OR s.b_id = pa.id) AND s.created_at > ?) < ?
+    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pb.id OR s.b_id = pb.id) AND s.created_at > ?) < ?
+    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pa.id OR s.b_id = pa.id) AND s.created_at > ?) < ?
+    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pb.id OR s.b_id = pb.id) AND s.created_at > ?) < ?`;
+
+/**
  * One statement that writes the pending stamp only if every rule holds at the moment of the write.
  * The joins are the rules about the event and the people. The four counts are the limits.
  * A row the pair already has is replaced only when it is void: a pending or a complete one is left as it is.
  */
 const INSERT_STAMP = `
   INSERT INTO stamps (id, event_id, a_id, b_id, pair_key, created_at)
-  SELECT ?, e.id, pa.id, pb.id, ?, ?
-  FROM events e
-  JOIN people pa ON pa.id = ? AND pa.removed_at IS NULL
-  JOIN people pb ON pb.id = ? AND pb.removed_at IS NULL AND pb.id <> pa.id
-  JOIN checkins ca ON ca.event_id = e.id AND ca.person_id = pa.id AND ca.removed_at IS NULL
-  JOIN checkins cb ON cb.event_id = e.id AND cb.person_id = pb.id AND cb.removed_at IS NULL
-  WHERE e.id = ? AND e.opens_at <= ? AND e.closes_at > ?
-    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pa.id OR s.b_id = pa.id) AND s.created_at > ?) < ?
-    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pb.id OR s.b_id = pb.id) AND s.created_at > ?) < ?
-    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pa.id OR s.b_id = pa.id) AND s.created_at > ?) < ?
-    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pb.id OR s.b_id = pb.id) AND s.created_at > ?) < ?
+  SELECT ?, e.id, pa.id, pb.id, ?, ?${THE_PAIR_MAY_STAMP}
+    AND ${UNDER_THE_LIMITS}
   ON CONFLICT (pair_key) DO UPDATE SET
     id = excluded.id, a_id = excluded.a_id, b_id = excluded.b_id, created_at = excluded.created_at,
     a_ok_at = NULL, b_ok_at = NULL, completed_at = NULL, expires_at = NULL
   WHERE stamps.completed_at IS NULL AND stamps.created_at < ?`;
 
 /**
+ * One statement that spends a ticket: its nonce goes to spent_tickets, where it is the primary key.
+ * It runs just before INSERT_STAMP, in the same batch, and writes in every case where INSERT_STAMP will write
+ * (the same rules, the same limits, no row of the pair or a void one), and also when the pair carries on with
+ * a pending stamp. So a stamp is never written without its ticket being spent in the same batch, and a ticket
+ * that was spent before stops the batch on the primary key: nothing of it is written.
+ * When a rule is broken it writes nothing, like INSERT_STAMP: a refused request leaves no trace.
+ */
+const SPEND_TICKET = `
+  INSERT INTO spent_tickets (nonce, spent_at)
+  SELECT ?, ?${THE_PAIR_MAY_STAMP}
+    AND NOT EXISTS (SELECT 1 FROM stamps s WHERE s.pair_key = ? AND s.completed_at IS NOT NULL)
+    AND (
+      EXISTS (SELECT 1 FROM stamps s WHERE s.pair_key = ? AND s.created_at >= ?)
+      OR (${UNDER_THE_LIMITS})
+    )`;
+
+/**
  * Starts the pending stamp between the person who showed a code and the person who scanned it.
  * A pending stamp the pair already has at this event is given back, not doubled. A void one is replaced by a
  * new row with a new id, so it shows other characters and needs both confirmations again.
+ *
+ * nonce is the ticket's own (readStampTicket). A ticket works once: it is spent in the same batch that starts
+ * the stamp, or that carries on with a pending one. The same ticket sent again is refused ("ticket_spent") and
+ * writes nothing, also after the stamp it started was deleted. To carry on, a person scans again: a new ticket.
+ * The same batch deletes the spent nonces of tickets too old to pass anyway, as the door does.
  */
-export async function startStamp(db: Db, input: StartInput): Promise<{ ok: true; stamp: Stamp } | Refused> {
+export async function startStamp(db: Db, input: StartInput, nonce: string): Promise<{ ok: true; stamp: Stamp } | Refused> {
   const { eventId, showerId, scannerId, now } = input;
   const check = await checkStart(db, input);
   if (!check.ok) return check;
-  if (check.pending !== null) return { ok: true, stamp: check.pending };
 
   const id = newId();
+  const key = pairKey(eventId, showerId, scannerId);
+  const alive = now - PENDING_STAMP_SECONDS;
   const hourAgo = now - HOUR_SECONDS;
   const dayAgo = now - DAY_SECONDS;
-  await db.run(
-    INSERT_STAMP,
-    id,
-    pairKey(eventId, showerId, scannerId),
-    now,
-    showerId,
-    scannerId,
-    eventId,
-    now,
-    now,
-    hourAgo,
-    STAMPS_PER_HOUR,
-    hourAgo,
-    STAMPS_PER_HOUR,
-    dayAgo,
-    STAMPS_PER_DAY,
-    dayAgo,
-    STAMPS_PER_DAY,
-    now - PENDING_STAMP_SECONDS,
-  );
+  const pair: SqlValue[] = [showerId, scannerId, eventId, now, now];
+  const limits: SqlValue[] = [hourAgo, STAMPS_PER_HOUR, hourAgo, STAMPS_PER_HOUR, dayAgo, STAMPS_PER_DAY, dayAgo, STAMPS_PER_DAY];
+  try {
+    await db.batch([
+      { sql: "DELETE FROM spent_tickets WHERE spent_at < ?", params: [now - TICKET_MAX_AGE_SECONDS] },
+      { sql: SPEND_TICKET, params: [nonce, now, ...pair, key, key, alive, ...limits] },
+      { sql: INSERT_STAMP, params: [id, key, now, ...pair, ...limits, alive] },
+    ]);
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    // Nothing of the batch was written. Only the nonce can collide: this ticket was used before.
+    const spent = await db.first<{ nonce: string }>("SELECT nonce FROM spent_tickets WHERE nonce = ?", nonce);
+    if (spent === null) throw err;
+    return refuse("ticket_spent");
+  }
 
-  // The row tells what happened: ours, or one that another request of the same pair wrote a moment ago.
+  // The row tells what happened: ours, or the pending one the pair carries on with.
   const stamp = await getStampOfPair(db, eventId, showerId, scannerId);
   if (stamp !== null && (stamp.id === id || stampState(stamp, now) === "pending")) return { ok: true, stamp };
 

@@ -11,9 +11,10 @@ import {
   stampCode,
   stampState,
   stampTicket,
+  startStamp,
 } from "../../src/domain/stamps";
 import { currentStep, signCode } from "../../src/lib/codes";
-import type { Stamp } from "../../src/types";
+import type { Db, Stamp } from "../../src/types";
 import { TEST_SECRET } from "../helpers/app";
 import {
   closeEvent,
@@ -76,7 +77,13 @@ describe("the code and the ticket of a stamp", () => {
       eventId: EVENT,
       showerId: ANA,
       scannerId: BRUNO,
+      // What is spent when the ticket is used: its signature, the last of its five parts.
+      nonce: ticket.split(".")[4],
     });
+    expect(ticket.split(".")[4]).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    // Another second, another ticket: a second scan never gives a ticket that is already spent.
+    const later = await stampTicket(TEST_SECRET, { eventId: EVENT, showerId: ANA, scannerId: BRUNO }, NOW + 1);
+    expect(later.split(".")[4]).not.toBe(ticket.split(".")[4]);
     expect(await readStampTicket(TEST_SECRET, ticket, NOW + TICKET_MAX_AGE_SECONDS + 1)).toEqual({ ok: false, reason: "expired" });
     // The order matters: the same two people the other way round are another ticket.
     expect(ticket).not.toBe(await stampTicket(TEST_SECRET, { eventId: EVENT, showerId: BRUNO, scannerId: ANA }, NOW));
@@ -150,6 +157,50 @@ describe("checkStart", () => {
     expect(await checkStart(app.db, input)).toEqual({ ok: false, refusal: { rule: "removed_from_event", personId: bruno.person.id } });
     await closeEvent(app, event.id);
     expect(await checkStart(app.db, input)).toEqual({ ok: false, refusal: { rule: "event_closed" } });
+  });
+});
+
+describe("startStamp and a ticket that was used before", () => {
+  const SPENT = "spentspentspentspent22";
+
+  /** The rows of every table: equal before and after means nothing was written. */
+  async function everyRow(db: Db): Promise<string> {
+    const rows: unknown[] = [];
+    for (const table of ["people", "events", "checkins", "stamps", "spent_tickets"]) {
+      rows.push(await db.all(`SELECT * FROM ${table} ORDER BY rowid`));
+    }
+    return JSON.stringify(rows);
+  }
+
+  it("starts nothing, whatever row the pair has: none, a void one, a pending one", async () => {
+    for (const row of ["none", "void", "pending"] as const) {
+      const { app, ana, bruno, event } = await room();
+      if (row !== "none") {
+        await app.addStamp(event.id, ana.person.id, bruno.person.id, { completed: false });
+        app.clock.now += row === "void" ? PENDING_STAMP_SECONDS + 1 : 5;
+      }
+      await app.db.run("INSERT INTO spent_tickets (nonce, spent_at) VALUES (?, ?)", SPENT, app.clock.now);
+      const input = { eventId: event.id, showerId: ana.person.id, scannerId: bruno.person.id, now: app.clock.now };
+      const before = await everyRow(app.db);
+      expect(await startStamp(app.db, input, SPENT), row).toEqual({ ok: false, refusal: { rule: "ticket_spent" } });
+      expect(await everyRow(app.db), row).toBe(before);
+      // The same moment, a ticket that was not used: the stamp starts, or the pending one is carried on with.
+      const fresh = await startStamp(app.db, input, "freshfreshfreshfresh22");
+      expect(fresh.ok, row).toBe(true);
+      expect(await app.db.all("SELECT nonce FROM spent_tickets ORDER BY nonce"), row).toEqual([
+        { nonce: "freshfreshfreshfresh22" },
+        { nonce: SPENT },
+      ]);
+    }
+  });
+
+  it("a pair that already has a complete stamp is told so, and the ticket is not spent", async () => {
+    const { app, ana, bruno, event } = await room();
+    await app.addStamp(event.id, ana.person.id, bruno.person.id);
+    const input = { eventId: event.id, showerId: ana.person.id, scannerId: bruno.person.id, now: app.clock.now };
+    const before = await everyRow(app.db);
+    expect(await startStamp(app.db, input, SPENT)).toEqual({ ok: false, refusal: { rule: "already_stamped" } });
+    expect(await everyRow(app.db)).toBe(before);
   });
 });
 

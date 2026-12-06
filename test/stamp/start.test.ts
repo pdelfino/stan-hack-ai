@@ -21,11 +21,15 @@ import {
   type Guest,
   guestAt,
   justBefore,
+  reject,
   removeCheckin,
   removePerson,
   room,
   scanFor,
+  scanPath,
+  signatureOf,
   snapshot,
+  spentTickets,
   stampIdFrom,
   start,
   started,
@@ -78,23 +82,28 @@ describe("POST /s with a good ticket", () => {
     });
   });
 
-  it("the same ticket sent twice gives the same stamp, not two", async () => {
-    const { app, ana, bruno, event } = await room();
-    const ticket = await scanFor(app, ana, bruno, event.id);
-    const first = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket } }));
-    app.clock.now += 20;
-    const second = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket } }));
-    expect(first).not.toBeNull();
-    expect(second).toBe(first);
-    expect(await allStamps(app)).toHaveLength(1);
-  });
-
   it("the same two people the other way round, while it is pending, carry on with the same stamp", async () => {
     const { app, ana, bruno, event } = await room();
     const first = await started(app, ana, bruno, event.id);
     const again = await started(app, bruno, ana, event.id);
     expect(again).toEqual(first);
     expect(await allStamps(app)).toHaveLength(1);
+  });
+
+  it("a second scan of the same code, while it is pending, carries on with the same stamp: a scan gives a new ticket", async () => {
+    const { app, ana, bruno, event } = await room();
+    const path = await codePath(app, ana, event.id);
+    const firstTicket = await scanPath(app, path, bruno);
+    const first = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket: firstTicket } }));
+    expect(first).not.toBeNull();
+    // A moment later Bruno scans the same code again.
+    app.clock.now += 2;
+    const secondTicket = await scanPath(app, path, bruno);
+    expect(secondTicket).not.toBe(firstTicket);
+    expect(stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket: secondTicket } }))).toBe(first);
+    expect(await allStamps(app)).toHaveLength(1);
+    // Each of the two tickets is spent, once.
+    expect((await spentTickets(app)).map((row) => row.nonce).sort()).toEqual([signatureOf(firstTicket), signatureOf(secondTicket)].sort());
   });
 
   it("a ticket still works at exactly its limit, and not one second later", async () => {
@@ -104,6 +113,95 @@ describe("POST /s with a good ticket", () => {
     await refused(app, bruno.cookie, ticket, 400, "This took too long.");
     app.clock.now -= 1;
     expect((await app.request("/s", { as: bruno.cookie, form: { ticket } })).status).toBe(303);
+  });
+});
+
+describe("a ticket works once", () => {
+  const TOO_OLD = "This page is too old. Scan the code again.";
+
+  it("the same ticket sent three times starts one stamp: the second and the third write nothing", async () => {
+    const { app, ana, bruno, event } = await room();
+    const ticket = await scanFor(app, ana, bruno, event.id);
+    const first = await app.request("/s", { as: bruno.cookie, form: { ticket } });
+    expect(first.status).toBe(303);
+    const stamps = await allStamps(app);
+    expect(stamps).toHaveLength(1);
+    expect(stampIdFrom(first)).toBe(stamps[0]?.id);
+    // The ticket is spent in the same write: its signature, at this second.
+    expect(await spentTickets(app)).toEqual([{ nonce: signatureOf(ticket), spent_at: app.clock.now }]);
+    // At once, and a little later while the ticket would still pass by its age.
+    for (const later of [0, 20]) {
+      app.clock.now += later;
+      await refused(app, bruno.cookie, ticket, 400, TOO_OLD);
+    }
+    expect(await allStamps(app)).toEqual(stamps);
+  });
+
+  it("after This is not who I met, the same ticket starts nothing", async () => {
+    for (const who of ["ana", "bruno"] as const) {
+      const { app, ana, bruno, event } = await room();
+      const ticket = await scanFor(app, ana, bruno, event.id);
+      const stampId = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket } })) ?? "";
+      expect((await reject(app, who === "ana" ? ana : bruno, stampId)).status).toBe(303);
+      expect(await allStamps(app)).toEqual([]);
+      // Bruno keeps the page of the scan open and sends its form again.
+      app.clock.now += 5;
+      await refused(app, bruno.cookie, ticket, 400, TOO_OLD);
+      expect(await allStamps(app), who).toEqual([]);
+      // A new scan is the way back in: it gives a new ticket, and that one starts a new stamp.
+      const again = await started(app, ana, bruno, event.id);
+      expect(again.id).not.toBe(stampId);
+      expect(await allStamps(app)).toEqual([again]);
+    }
+  });
+
+  it("three copies of one ticket sent together start one stamp, and two of them are refused", async () => {
+    const { app, ana, bruno, event } = await room();
+    const ticket = await scanFor(app, ana, bruno, event.id);
+    const responses = await Promise.all([1, 2, 3].map(() => app.request("/s", { as: bruno.cookie, form: { ticket } })));
+    const stamps = await allStamps(app);
+    expect(stamps).toHaveLength(1);
+    expect(responses.map((res) => res.status).sort()).toEqual([303, 400, 400]);
+    expect(responses.map(stampIdFrom).filter((id) => id !== null)).toEqual([stamps[0]?.id]);
+    expect(await spentTickets(app)).toHaveLength(1);
+  });
+
+  it("a ticket that is refused is not spent: it works once the rule holds again", async () => {
+    const { app, ana, bruno, event } = await room();
+    const ticket = await scanFor(app, ana, bruno, event.id);
+    await removeCheckin(app, event.id, bruno.person.id);
+    await refused(app, bruno.cookie, ticket, 403, "The host removed this account from this event.");
+    expect(await spentTickets(app)).toEqual([]);
+    // The host lets Bruno back in.
+    await app.db.run("UPDATE checkins SET removed_at = NULL WHERE event_id = ? AND person_id = ?", event.id, bruno.person.id);
+    expect((await app.request("/s", { as: bruno.cookie, form: { ticket } })).status).toBe(303);
+    await refused(app, bruno.cookie, ticket, 400, TOO_OLD);
+  });
+
+  it("the write that spends a ticket also deletes the nonces of tickets too old to pass, and only those", async () => {
+    const { app, ana, bruno, event } = await room();
+    const insert = "INSERT INTO spent_tickets (nonce, spent_at) VALUES (?, ?)";
+    await app.db.run(insert, "tooold", app.clock.now - TICKET_MAX_AGE_SECONDS - 1);
+    await app.db.run(insert, "atthelimit", app.clock.now - TICKET_MAX_AGE_SECONDS);
+    const ticket = await scanFor(app, ana, bruno, event.id);
+    expect((await app.request("/s", { as: bruno.cookie, form: { ticket } })).status).toBe(303);
+    expect((await spentTickets(app)).map((row) => row.nonce)).toEqual(["atthelimit", signatureOf(ticket)]);
+  });
+
+  it("a nonce is never deleted while its ticket could still pass", async () => {
+    const { app, ana, bruno, event } = await room();
+    const ticket = await scanFor(app, ana, bruno, event.id);
+    const stampId = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket } })) ?? "";
+    await reject(app, ana, stampId);
+    // Other people keep starting stamps until the last second the ticket lives: each of those writes cleans up.
+    app.clock.now += TICKET_MAX_AGE_SECONDS;
+    const carla = await guestAt(app, event.id, "Carla Two");
+    const dora = await guestAt(app, event.id, "Dora");
+    await started(app, carla, dora, event.id);
+    await refused(app, bruno.cookie, ticket, 400, TOO_OLD);
+    // One second later the ticket is too old on its own.
+    app.clock.now += 1;
+    await refused(app, bruno.cookie, ticket, 400, "This took too long.");
   });
 });
 
@@ -240,44 +338,85 @@ describe("POST /s checks the people and the event again, after the scan", () => 
 });
 
 describe("POST /s holds its rules at the moment of the write, not only a moment before", () => {
+  // In each of these the rule breaks after the request checked it. Neither the stamp nor the spent ticket is written.
   it("the host removes a person after the check and before the write: nothing is written", async () => {
     for (const who of ["ana", "bruno"] as const) {
       const { app, ana, bruno, event } = await room();
       const ticket = await scanFor(app, ana, bruno, event.id);
-      justBefore(app, WRITES_A_STAMP, () => removeCheckin(app, event.id, (who === "ana" ? ana : bruno).person.id));
+      let after = "";
+      justBefore(app, WRITES_A_STAMP, async () => {
+        await removeCheckin(app, event.id, (who === "ana" ? ana : bruno).person.id);
+        after = await snapshot(app);
+      });
       const res = await app.request("/s", { as: bruno.cookie, form: { ticket } });
       expect(res.status, who).toBe(403);
       expect(await allStamps(app), who).toEqual([]);
+      expect(await spentTickets(app), who).toEqual([]);
+      expect(await snapshot(app), who).toBe(after);
     }
   });
 
   it("the event closes after the check and before the write: nothing is written", async () => {
     const { app, ana, bruno, event } = await room();
     const ticket = await scanFor(app, ana, bruno, event.id);
-    justBefore(app, WRITES_A_STAMP, () => closeEvent(app, event.id));
+    let after = "";
+    justBefore(app, WRITES_A_STAMP, async () => {
+      await closeEvent(app, event.id);
+      after = await snapshot(app);
+    });
     const res = await app.request("/s", { as: bruno.cookie, form: { ticket } });
     expect(res.status).toBe(409);
     expect(await allStamps(app)).toEqual([]);
+    expect(await spentTickets(app)).toEqual([]);
+    expect(await snapshot(app)).toBe(after);
   });
 
   it("an account goes under review after the check and before the write: nothing is written", async () => {
     for (const who of ["ana", "bruno"] as const) {
       const { app, ana, bruno, event } = await room();
       const ticket = await scanFor(app, ana, bruno, event.id);
-      justBefore(app, WRITES_A_STAMP, () => removePerson(app, (who === "ana" ? ana : bruno).person.id));
+      let after = "";
+      justBefore(app, WRITES_A_STAMP, async () => {
+        await removePerson(app, (who === "ana" ? ana : bruno).person.id);
+        after = await snapshot(app);
+      });
       const res = await app.request("/s", { as: bruno.cookie, form: { ticket } });
       expect(res.status, who).toBe(403);
       expect(await allStamps(app), who).toEqual([]);
+      expect(await spentTickets(app), who).toEqual([]);
+      expect(await snapshot(app), who).toBe(after);
     }
   });
 
   it("the write carries the whole window of the event, its first second included", async () => {
     const { app, ana, bruno, event } = await room();
     const ticket = await scanFor(app, ana, bruno, event.id);
-    justBefore(app, WRITES_A_STAMP, () => app.db.run("UPDATE events SET opens_at = ? WHERE id = ?", app.clock.now + 1, event.id));
+    let after = "";
+    justBefore(app, WRITES_A_STAMP, async () => {
+      await app.db.run("UPDATE events SET opens_at = ? WHERE id = ?", app.clock.now + 1, event.id);
+      after = await snapshot(app);
+    });
     const res = await app.request("/s", { as: bruno.cookie, form: { ticket } });
     expect(res.status).toBe(409);
     expect(await allStamps(app)).toEqual([]);
+    expect(await spentTickets(app)).toEqual([]);
+    expect(await snapshot(app)).toBe(after);
+  });
+
+  it("the other person says no after the check and before the write of a spent ticket: still nothing is written", async () => {
+    const { app, ana, bruno, event } = await room();
+    const ticket = await scanFor(app, ana, bruno, event.id);
+    const stampId = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket } })) ?? "";
+    // Bruno sends the same ticket again. It passes the check as a pending stamp to carry on with; then Ana says no.
+    let after = "";
+    justBefore(app, WRITES_A_STAMP, async () => {
+      expect((await reject(app, ana, stampId)).status).toBe(303);
+      after = await snapshot(app);
+    });
+    const res = await app.request("/s", { as: bruno.cookie, form: { ticket } });
+    expect(res.status).toBe(400);
+    expect(await allStamps(app)).toEqual([]);
+    expect(await snapshot(app)).toBe(after);
   });
 
   it("two starts of one person arrive together at a limit: one is written", async () => {
@@ -321,6 +460,8 @@ describe("POST /s holds its rules at the moment of the write, not only a moment 
           since,
         );
         expect(rows?.n, label).toBe(limit);
+        // The ticket of the request that lost is not spent: it started nothing.
+        expect((await spentTickets(app)).map((row) => row.nonce), label).toEqual([signatureOf(tickets[1] as string)]);
       }
     }
   });
@@ -344,14 +485,20 @@ describe("POST /s holds its rules at the moment of the write, not only a moment 
     const { app, ana, bruno, event } = await room();
     const brunosTicket = await scanFor(app, ana, bruno, event.id);
     const anasTicket = await scanFor(app, bruno, ana, event.id);
-    const [first, second, third] = await Promise.all([
+    const [first, second, copy] = await Promise.all([
       app.request("/s", { as: bruno.cookie, form: { ticket: brunosTicket } }),
       app.request("/s", { as: ana.cookie, form: { ticket: anasTicket } }),
       app.request("/s", { as: bruno.cookie, form: { ticket: brunosTicket } }),
     ]);
     const stamps = await allStamps(app);
     expect(stamps).toHaveLength(1);
-    for (const res of [first, second, third]) expect(stampIdFrom(res)).toBe(stamps[0]?.id);
+    // Ana's ticket lands on the one stamp. So does one of the two copies of Bruno's; the other copy is refused.
+    expect(stampIdFrom(second)).toBe(stamps[0]?.id);
+    expect([first.status, copy.status].sort()).toEqual([303, 400]);
+    for (const res of [first, copy]) {
+      if (res.status === 303) expect(stampIdFrom(res)).toBe(stamps[0]?.id);
+    }
+    expect((await spentTickets(app)).map((row) => row.nonce).sort()).toEqual([signatureOf(brunosTicket), signatureOf(anasTicket)].sort());
   });
 });
 
@@ -470,13 +617,17 @@ describe("the limits", () => {
   it("carrying on with a pending stamp is not a new start: the limit does not refuse it", async () => {
     const { app, ana, bruno, event } = await room();
     await fill(app, event.id, bruno, STAMPS_PER_HOUR - 1);
-    const ticket = await scanFor(app, ana, bruno, event.id);
+    const path = await codePath(app, ana, event.id);
+    const ticket = await scanPath(app, path, bruno);
     const first = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket } }));
     expect(first).not.toBeNull();
-    // Bruno is at the limit now. Sending the ticket again, or the other way round, is still the same stamp.
-    expect(stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket } }))).toBe(first);
+    // Bruno is at the limit now. Scanning the same code again, or the other way round, is still the same stamp.
+    app.clock.now += 1;
+    const scannedAgain = await scanPath(app, path, bruno);
+    expect(stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket: scannedAgain } }))).toBe(first);
     expect((await started(app, bruno, ana, event.id)).id).toBe(first);
     expect((await confirm(app, bruno, first ?? "")).status).toBe(303);
+    expect(await allStamps(app)).toHaveLength(STAMPS_PER_HOUR);
   });
 
   it("the daily limit holds, for the scanner and for the one who showed the code", async () => {

@@ -143,19 +143,36 @@ export async function removePerson(app: TestApp, personId: string): Promise<void
 }
 
 /**
- * Runs action once, just before the first write whose statement matches.
- * For what happens between the moment a request checks a rule and the moment it writes.
+ * Runs action once, just before the first write whose statement matches: a single statement, or a batch
+ * that holds one. For what happens between the moment a request checks a rule and the moment it writes.
  */
 export function justBefore(app: TestApp, statement: RegExp, action: () => Promise<unknown>): void {
   const run = app.db.run.bind(app.db);
+  const batch = app.db.batch.bind(app.db);
   let done = false;
+  const first = async (matches: boolean): Promise<void> => {
+    if (done || !matches) return;
+    done = true;
+    await action();
+  };
   app.db.run = async (sql, ...params) => {
-    if (!done && statement.test(sql)) {
-      done = true;
-      await action();
-    }
+    await first(statement.test(sql));
     return run(sql, ...params);
   };
+  app.db.batch = async (statements) => {
+    await first(statements.some(({ sql }) => statement.test(sql)));
+    return batch(statements);
+  };
+}
+
+/** The nonces of the tickets that were used, oldest first. */
+export async function spentTickets(app: TestApp): Promise<Array<{ nonce: string; spent_at: number }>> {
+  return app.db.all<{ nonce: string; spent_at: number }>("SELECT nonce, spent_at FROM spent_tickets ORDER BY spent_at, nonce");
+}
+
+/** The signature of a ticket: its last part. */
+export function signatureOf(ticket: string): string {
+  return ticket.slice(ticket.lastIndexOf(".") + 1);
 }
 
 /**

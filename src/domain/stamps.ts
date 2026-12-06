@@ -1,0 +1,423 @@
+// Slice: stamp.
+// The stamp: two people at the same open event. One shows a code, the other scans it, both read the same four
+// characters, both confirm. Every rule about a stamp is checked in this file and nowhere else:
+//   - both people have an active check-in at the event, the event is open and neither person is removed;
+//   - one stamp per pair per event (stamps.pair_key);
+//   - STAMPS_PER_HOUR and STAMPS_PER_DAY, counted on the stamp rows a person is part of, by created_at;
+//   - a pending stamp older than PENDING_STAMP_SECONDS is void: it does not block a new one and cannot be confirmed;
+//   - a row is never changed after both people confirmed.
+//
+// Two requests can arrive together, and a host can remove a person or close the event at any moment.
+// So every write carries its rules inside its own statement. The checks made before a write only choose
+// the sentence a person reads. A request that breaks a rule writes nothing.
+
+import {
+  CODE_MAX_AGE_SECONDS,
+  PENDING_STAMP_SECONDS,
+  STAMP_TTL_SECONDS,
+  STAMPS_PER_DAY,
+  STAMPS_PER_HOUR,
+  TICKET_MAX_AGE_SECONDS,
+} from "../config";
+import { type CodeRefusal, currentStep, signCode, verifyCode } from "../lib/codes";
+import { newId } from "../lib/ids";
+import type { Db, EventRow, Person, Stamp } from "../types";
+import { getActiveCheckin, getEvent, getPerson, isEventOpen, pairKey } from "./read";
+
+const HOUR_SECONDS = 3600;
+const DAY_SECONDS = 24 * 3600;
+
+const STAMP_COLUMNS = "id, event_id, a_id, b_id, pair_key, created_at, a_ok_at, b_ok_at, completed_at, expires_at";
+
+// ---------- the state of one stamp ----------
+
+export type StampState = "pending" | "complete" | "void";
+
+/**
+ * complete: both people confirmed.
+ * pending: one confirmation or none, and no older than PENDING_STAMP_SECONDS.
+ * void: still not complete after PENDING_STAMP_SECONDS. It can never be confirmed.
+ */
+export function stampState(stamp: Stamp, now: number): StampState {
+  if (stamp.completed_at !== null) return "complete";
+  return now - stamp.created_at > PENDING_STAMP_SECONDS ? "void" : "pending";
+}
+
+/** The other person of a stamp. */
+export function otherOf(stamp: Stamp, personId: string): string {
+  return stamp.a_id === personId ? stamp.b_id : stamp.a_id;
+}
+
+// ---------- refusals ----------
+
+export type Rule =
+  | "same_person"
+  | "no_event"
+  | "event_not_open_yet"
+  | "event_closed"
+  | "no_person"
+  | "under_review"
+  | "not_checked_in"
+  | "removed_from_event"
+  | "already_stamped"
+  | "hour_limit"
+  | "day_limit"
+  | "not_found"
+  | "ran_out"
+  | "cannot_undo"
+  | "try_again";
+
+export interface Refusal {
+  rule: Rule;
+  /** For a rule about one person: who broke it. */
+  personId?: string;
+}
+
+export type Refused = { ok: false; refusal: Refusal };
+
+function refuse(rule: Rule, personId?: string): Refused {
+  return { ok: false, refusal: personId === undefined ? { rule } : { rule, personId } };
+}
+
+// ---------- the code on a phone and the ticket a scan gives ----------
+
+/** The code behind the QR on a person's phone: kind "stamp", for this person at this event, issued at the current step. */
+export function stampCode(secret: string, eventId: string, personId: string, now: number): Promise<string> {
+  return signCode(secret, { kind: "stamp", eventId, personId, iat: currentStep(now) });
+}
+
+export type ScannedCode = { ok: true; eventId: string; showerId: string } | { ok: false; reason: CodeRefusal };
+
+/** Reads a scanned code. Refused when it is older than CODE_MAX_AGE_SECONDS, of another kind, changed, or not ours. */
+export async function readStampCode(secret: string, code: string, now: number): Promise<ScannedCode> {
+  const result = await verifyCode(secret, code, { kind: "stamp", now, maxAgeSeconds: CODE_MAX_AGE_SECONDS });
+  if (!result.ok) return result;
+  if (result.personId === "") return { ok: false, reason: "malformed" };
+  return { ok: true, eventId: result.eventId, showerId: result.personId };
+}
+
+export interface TicketPeople {
+  eventId: string;
+  /** Who showed the code. */
+  showerId: string;
+  /** Who scanned it. The ticket works for this account and for no other. */
+  scannerId: string;
+}
+
+/**
+ * The ticket a good scan gives: kind "stamp_ticket", for one event and for two people, issued now.
+ * Its person part holds both ids, one after the other: who showed the code, then who scanned it.
+ * A ticket lives longer than a code (TICKET_MAX_AGE_SECONDS against CODE_MAX_AGE_SECONDS). Because it names the
+ * scanner, handing it to someone else does not stretch the life of a code: only the account that scanned can use it.
+ */
+export async function stampTicket(secret: string, people: TicketPeople, now: number): Promise<string> {
+  // Two ids of the same length can be told apart again when the ticket is read.
+  if (people.showerId.length !== people.scannerId.length) {
+    throw new Error("stampTicket: the two ids must have the same length");
+  }
+  return signCode(secret, {
+    kind: "stamp_ticket",
+    eventId: people.eventId,
+    personId: people.showerId + people.scannerId,
+    iat: now,
+  });
+}
+
+export type ReadTicket = ({ ok: true } & TicketPeople) | { ok: false; reason: CodeRefusal };
+
+/** Reads a ticket. Refused when it is older than TICKET_MAX_AGE_SECONDS, of another kind, changed, or not ours. */
+export async function readStampTicket(secret: string, ticket: string, now: number): Promise<ReadTicket> {
+  const result = await verifyCode(secret, ticket, { kind: "stamp_ticket", now, maxAgeSeconds: TICKET_MAX_AGE_SECONDS });
+  if (!result.ok) return result;
+  const half = result.personId.length / 2;
+  if (half < 1 || !Number.isInteger(half)) return { ok: false, reason: "malformed" };
+  return {
+    ok: true,
+    eventId: result.eventId,
+    showerId: result.personId.slice(0, half),
+    scannerId: result.personId.slice(half),
+  };
+}
+
+// ---------- the rules about the event and the people ----------
+
+/** Not open yet, or closed. Null while the event is open. */
+export function eventRefusal(event: EventRow, now: number): Refusal | null {
+  if (isEventOpen(event, now)) return null;
+  return { rule: now < event.opens_at ? "event_not_open_yet" : "event_closed" };
+}
+
+/** True when this person has a check-in row at this event, removed or not. */
+export async function hasCheckinRow(db: Db, eventId: string, personId: string): Promise<boolean> {
+  const row = await db.first<{ person_id: string }>(
+    "SELECT person_id FROM checkins WHERE event_id = ? AND person_id = ?",
+    eventId,
+    personId,
+  );
+  return row !== null;
+}
+
+/**
+ * What keeps one person out of a stamp at this event: the account is removed (under review),
+ * there is no check-in, or the host removed the check-in. Null when nothing does.
+ */
+export async function memberRefusal(db: Db, eventId: string, person: Person): Promise<Refusal | null> {
+  if (person.removed_at !== null) return { rule: "under_review", personId: person.id };
+  if ((await getActiveCheckin(db, eventId, person.id)) !== null) return null;
+  const removed = await hasCheckinRow(db, eventId, person.id);
+  return { rule: removed ? "removed_from_event" : "not_checked_in", personId: person.id };
+}
+
+export interface Pair {
+  event: EventRow;
+  first: Person;
+  second: Person;
+}
+
+/**
+ * The rules that hold from the scan to the last confirmation: two different people, an event that is open,
+ * neither person removed, both with an active check-in. Gives the first broken rule (the first person's before
+ * the second's), or the event and the two people.
+ */
+export async function checkPair(
+  db: Db,
+  eventId: string,
+  firstId: string,
+  secondId: string,
+  now: number,
+): Promise<({ ok: true } & Pair) | Refused> {
+  if (firstId === secondId) return refuse("same_person", firstId);
+  const [event, first, second] = await Promise.all([getEvent(db, eventId), getPerson(db, firstId), getPerson(db, secondId)]);
+  if (event === null) return refuse("no_event");
+  const closed = eventRefusal(event, now);
+  if (closed !== null) return { ok: false, refusal: closed };
+  if (first === null) return refuse("no_person", firstId);
+  if (second === null) return refuse("no_person", secondId);
+  for (const person of [first, second]) {
+    const out = await memberRefusal(db, eventId, person);
+    if (out !== null) return { ok: false, refusal: out };
+  }
+  return { ok: true, event, first, second };
+}
+
+// ---------- reading stamps ----------
+
+/** This stamp, for one of its two people. Null for anyone else, exactly as for a stamp that does not exist. */
+export function getStampOf(db: Db, stampId: string, personId: string): Promise<Stamp | null> {
+  return db.first<Stamp>(
+    `SELECT ${STAMP_COLUMNS} FROM stamps WHERE id = ? AND (a_id = ? OR b_id = ?)`,
+    stampId,
+    personId,
+    personId,
+  );
+}
+
+/** The one row a pair can have at an event, whoever showed the code. */
+export function getStampOfPair(db: Db, eventId: string, personId: string, otherId: string): Promise<Stamp | null> {
+  return db.first<Stamp>(`SELECT ${STAMP_COLUMNS} FROM stamps WHERE pair_key = ?`, pairKey(eventId, personId, otherId));
+}
+
+/**
+ * The pending stamps at this event where this person showed the code (a_id), oldest first.
+ * Void stamps are left out. This is what a person's code page asks about.
+ */
+export function listPendingShownBy(db: Db, eventId: string, personId: string, now: number): Promise<Stamp[]> {
+  return db.all<Stamp>(
+    `SELECT ${STAMP_COLUMNS} FROM stamps WHERE event_id = ? AND a_id = ? AND completed_at IS NULL AND created_at >= ? ORDER BY created_at, id`,
+    eventId,
+    personId,
+    now - PENDING_STAMP_SECONDS,
+  );
+}
+
+/** The stamp rows a person is part of with created_at after since: pending, complete and void alike. */
+export async function startedSince(db: Db, personId: string, since: number): Promise<number> {
+  const row = await db.first<{ n: number }>(
+    "SELECT count(*) AS n FROM stamps WHERE (a_id = ? OR b_id = ?) AND created_at > ?",
+    personId,
+    personId,
+    since,
+  );
+  return row?.n ?? 0;
+}
+
+// ---------- starting a stamp ----------
+
+export interface StartInput {
+  eventId: string;
+  /** Who showed the code: a_id of the stamp. */
+  showerId: string;
+  /** Who scanned it: b_id of the stamp. */
+  scannerId: string;
+  now: number;
+}
+
+export type StartCheck =
+  | { ok: true; event: EventRow; shower: Person; scanner: Person; /** A pending stamp of this pair to carry on with. */ pending: Stamp | null }
+  | Refused;
+
+/**
+ * May these two start a stamp now? Reads only. The scanner's own broken rule is named before the shower's.
+ * A pair with a complete stamp at this event is refused. A pair with a pending stamp carries on with it,
+ * whatever the limits say: nothing new is started.
+ */
+export async function checkStart(db: Db, input: StartInput): Promise<StartCheck> {
+  const { eventId, showerId, scannerId, now } = input;
+  const pair = await checkPair(db, eventId, scannerId, showerId, now);
+  if (!pair.ok) return pair;
+  const found = { ok: true as const, event: pair.event, scanner: pair.first, shower: pair.second };
+
+  const existing = await getStampOfPair(db, eventId, showerId, scannerId);
+  if (existing !== null) {
+    const state = stampState(existing, now);
+    if (state === "complete") return refuse("already_stamped");
+    if (state === "pending") return { ...found, pending: existing };
+  }
+
+  for (const personId of [scannerId, showerId]) {
+    if ((await startedSince(db, personId, now - HOUR_SECONDS)) >= STAMPS_PER_HOUR) return refuse("hour_limit", personId);
+    if ((await startedSince(db, personId, now - DAY_SECONDS)) >= STAMPS_PER_DAY) return refuse("day_limit", personId);
+  }
+  return { ...found, pending: null };
+}
+
+/**
+ * One statement that writes the pending stamp only if every rule holds at the moment of the write.
+ * The joins are the rules about the event and the people. The four counts are the limits.
+ * A row the pair already has is replaced only when it is void: a pending or a complete one is left as it is.
+ */
+const INSERT_STAMP = `
+  INSERT INTO stamps (id, event_id, a_id, b_id, pair_key, created_at)
+  SELECT ?, e.id, pa.id, pb.id, ?, ?
+  FROM events e
+  JOIN people pa ON pa.id = ? AND pa.removed_at IS NULL
+  JOIN people pb ON pb.id = ? AND pb.removed_at IS NULL AND pb.id <> pa.id
+  JOIN checkins ca ON ca.event_id = e.id AND ca.person_id = pa.id AND ca.removed_at IS NULL
+  JOIN checkins cb ON cb.event_id = e.id AND cb.person_id = pb.id AND cb.removed_at IS NULL
+  WHERE e.id = ? AND e.opens_at <= ? AND e.closes_at > ?
+    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pa.id OR s.b_id = pa.id) AND s.created_at > ?) < ?
+    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pb.id OR s.b_id = pb.id) AND s.created_at > ?) < ?
+    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pa.id OR s.b_id = pa.id) AND s.created_at > ?) < ?
+    AND (SELECT count(*) FROM stamps s WHERE (s.a_id = pb.id OR s.b_id = pb.id) AND s.created_at > ?) < ?
+  ON CONFLICT (pair_key) DO UPDATE SET
+    id = excluded.id, a_id = excluded.a_id, b_id = excluded.b_id, created_at = excluded.created_at,
+    a_ok_at = NULL, b_ok_at = NULL, completed_at = NULL, expires_at = NULL
+  WHERE stamps.completed_at IS NULL AND stamps.created_at < ?`;
+
+/**
+ * Starts the pending stamp between the person who showed a code and the person who scanned it.
+ * A pending stamp the pair already has at this event is given back, not doubled. A void one is replaced by a
+ * new row with a new id, so it shows other characters and needs both confirmations again.
+ */
+export async function startStamp(db: Db, input: StartInput): Promise<{ ok: true; stamp: Stamp } | Refused> {
+  const { eventId, showerId, scannerId, now } = input;
+  const check = await checkStart(db, input);
+  if (!check.ok) return check;
+  if (check.pending !== null) return { ok: true, stamp: check.pending };
+
+  const id = newId();
+  const hourAgo = now - HOUR_SECONDS;
+  const dayAgo = now - DAY_SECONDS;
+  await db.run(
+    INSERT_STAMP,
+    id,
+    pairKey(eventId, showerId, scannerId),
+    now,
+    showerId,
+    scannerId,
+    eventId,
+    now,
+    now,
+    hourAgo,
+    STAMPS_PER_HOUR,
+    hourAgo,
+    STAMPS_PER_HOUR,
+    dayAgo,
+    STAMPS_PER_DAY,
+    dayAgo,
+    STAMPS_PER_DAY,
+    now - PENDING_STAMP_SECONDS,
+  );
+
+  // The row tells what happened: ours, or one that another request of the same pair wrote a moment ago.
+  const stamp = await getStampOfPair(db, eventId, showerId, scannerId);
+  if (stamp !== null && (stamp.id === id || stampState(stamp, now) === "pending")) return { ok: true, stamp };
+
+  // Nothing was written: something changed between the check and the write. Ask again to name the rule.
+  const again = await checkStart(db, input);
+  return again.ok ? refuse("try_again") : again;
+}
+
+// ---------- confirming and rejecting ----------
+
+/** The rules about the event and the people, written for the WHERE of a statement on stamps. Two values: now, now. */
+const STILL_ALLOWED = `
+    AND EXISTS (SELECT 1 FROM events e WHERE e.id = stamps.event_id AND e.opens_at <= ? AND e.closes_at > ?)
+    AND EXISTS (SELECT 1 FROM people p WHERE p.id = stamps.a_id AND p.removed_at IS NULL)
+    AND EXISTS (SELECT 1 FROM people p WHERE p.id = stamps.b_id AND p.removed_at IS NULL)
+    AND EXISTS (SELECT 1 FROM checkins c WHERE c.event_id = stamps.event_id AND c.person_id = stamps.a_id AND c.removed_at IS NULL)
+    AND EXISTS (SELECT 1 FROM checkins c WHERE c.event_id = stamps.event_id AND c.person_id = stamps.b_id AND c.removed_at IS NULL)`;
+
+/**
+ * Marks one person's side of a stamp. Only its two people, only while it is pending, and only while the rules
+ * that let it start still hold: the event is open, both people are checked in and neither is removed.
+ * Confirming twice changes nothing. The second side sets completed_at and expires_at in the same statement,
+ * so two confirmations that arrive together complete the stamp once. A complete stamp is never written again.
+ */
+export async function confirmStamp(
+  db: Db,
+  stampId: string,
+  personId: string,
+  now: number,
+): Promise<{ ok: true; stamp: Stamp } | Refused> {
+  const stamp = await getStampOf(db, stampId, personId);
+  if (stamp === null) return refuse("not_found");
+
+  // The column names come from this file, never from a request.
+  const showed = stamp.a_id === personId;
+  const side = showed ? "a_id" : "b_id";
+  const mine = showed ? "a_ok_at" : "b_ok_at";
+  const theirs = showed ? "b_ok_at" : "a_ok_at";
+  const { changes } = await db.run(
+    `UPDATE stamps SET
+       ${mine} = COALESCE(${mine}, ?),
+       completed_at = CASE WHEN ${theirs} IS NOT NULL THEN ? END,
+       expires_at = CASE WHEN ${theirs} IS NOT NULL THEN ? END
+     WHERE id = ? AND ${side} = ? AND completed_at IS NULL AND created_at >= ?${STILL_ALLOWED}`,
+    now,
+    now,
+    now + STAMP_TTL_SECONDS,
+    stampId,
+    personId,
+    now - PENDING_STAMP_SECONDS,
+    now,
+    now,
+  );
+
+  const after = await getStampOf(db, stampId, personId);
+  if (after === null) return refuse("not_found");
+  // Already complete: the other confirmation got there first, or this is a second tap. Nothing to do.
+  if (changes > 0 || after.completed_at !== null) return { ok: true, stamp: after };
+  if (stampState(after, now) === "void") return refuse("ran_out");
+  const pair = await checkPair(db, after.event_id, personId, otherOf(after, personId), now);
+  return pair.ok ? refuse("try_again") : pair;
+}
+
+/**
+ * "This is not who I met": deletes a pending stamp. Only its two people. A complete stamp cannot be deleted.
+ * Gives the event to go back to.
+ */
+export async function rejectStamp(db: Db, stampId: string, personId: string): Promise<{ ok: true; eventId: string } | Refused> {
+  const stamp = await getStampOf(db, stampId, personId);
+  if (stamp === null) return refuse("not_found");
+  const { changes } = await db.run(
+    "DELETE FROM stamps WHERE id = ? AND (a_id = ? OR b_id = ?) AND completed_at IS NULL",
+    stampId,
+    personId,
+    personId,
+  );
+  if (changes > 0) return { ok: true, eventId: stamp.event_id };
+  // Nothing deleted: it is complete by now, or the other person deleted it at the same moment.
+  const after = await getStampOf(db, stampId, personId);
+  return after === null ? { ok: true, eventId: stamp.event_id } : refuse("cannot_undo");
+}

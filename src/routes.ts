@@ -7,8 +7,10 @@
 
 import * as assets from "./routes/assets";
 import * as checkin from "./routes/checkin";
+import * as device from "./routes/device";
 import * as home from "./routes/home";
 import * as host from "./routes/host";
+import * as lab from "./routes/lab";
 import * as links from "./routes/links";
 import * as profile from "./routes/profile";
 import * as referral from "./routes/referral";
@@ -66,6 +68,15 @@ export const routes: readonly Route[] = [
   // slice: trust (the detector on live data)
   ["GET", "/e/:event/host/trust", trust.trustFragment],
   ["POST", "/e/:event/host/detect", trust.runDetector],
+
+  // slice: devices (one account on a second device)
+  ["GET", "/me/device", device.devicePage],
+  ["GET", "/me/device/live", device.deviceFragment],
+  ["GET", "/link/:code", device.linkLanding],
+  ["POST", "/link", device.linkSubmit],
+
+  // slice: lab (the detector on a made-up room, as a picture)
+  ["GET", "/lab", lab.labPage],
 ];
 
 /** Finds the handler for a request. ":name" in a pattern matches one path segment. HEAD is served as GET. */

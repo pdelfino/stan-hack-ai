@@ -90,10 +90,10 @@ describe("GET /about", () => {
     const html = await (await app.request("/about")).text();
     const keep = html.slice(html.indexOf("<h2>What we keep</h2>"), html.indexOf("<h2>Why the name</h2>"));
     const paragraphs = [
-      "A name, up to two links you give us, and who confirmed whom at which event, with the times. For a host, the events they open: a title and a city.",
+      "A name, up to two links you give us, who came in at which event's door, and who confirmed whom there, with the times. For a host, the events they open: a title and a city.",
       "The sentence you write about a meeting, if you write one, and the note made from it. To draft that note, the sentence goes to a model at another company, with the two names, the event, the city and the date.",
-      "How many times a friend link was opened and its button pressed. Not by whom.",
-      "A flag, when the detector marks an account for a host to look at.",
+      "Each time a friend link is opened or its button is pressed, with the time. Not by whom.",
+      "A flag on an account, when a host puts it under review after the detector marked it.",
       "From the iPhone app: the random token a phone sends so the other phone can find it by radio, and how far apart the two phones measured each other.",
       "No photo, no audio, no location, no contact list. The key in your browser is kept only as a hash.",
     ];

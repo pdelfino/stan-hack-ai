@@ -7,19 +7,35 @@ import { ALLOWED_LINK_HOSTS, LINK_MAX, NAME_MAX, NOTE_MAX, TITLE_MAX } from "../
  */
 const INVISIBLE = /[\u{61C}\u{200B}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2060}\u{2066}-\u{2069}\u{FEFF}]/gu;
 
+// In a name only, every character that draws nothing goes, so a name cannot look blank. Titles and sentences keep
+// them: there they join emoji (a woman and a laptop) and spell flags. Two steps, both linear in the length.
+
 /**
- * In a name only, the characters that draw nothing, so a name made of them would look blank: the Hangul fillers,
- * the blank Braille pattern, the soft hyphen, the Mongolian vowel separator, the zero width joiner and the tag
- * characters. Titles and sentences keep them: there they join emoji (a woman and a laptop) and spell flags.
- * In a name too, an emoji sequence keeps them: emoji joined by U+200D (each one may carry U+FE0F or a skin tone),
- * and a flag made of U+1F3F4, tag characters and the cancel tag. Groups 1 and 2 are those sequences, kept whole.
+ * Step one: every default ignorable code point (the Hangul fillers, the variation selectors, the combining grapheme
+ * joiner, the invisible operators, the soft hyphen...), every format character, and the blank Braille pattern.
+ * Left for step two, which looks at their neighbours: the zero width non-joiner and joiner, U+FE0F, the tag characters.
  */
 const NAME_BLANK =
-  /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})|(\p{Extended_Pictographic}[\u{FE0F}\u{1F3FB}-\u{1F3FF}]?(?:\u{200D}\p{Extended_Pictographic}[\u{FE0F}\u{1F3FB}-\u{1F3FF}]?)+)|[\u{AD}\u{115F}\u{1160}\u{180E}\u{2800}\u{3164}\u{FFA0}\u{E0000}-\u{E007F}]|\u{200D}/gu;
+  /(?!\u{200C}|\u{200D}|\u{FE0F}|[\u{E0020}-\u{E007F}])[\p{Default_Ignorable_Code_Point}\p{Cf}\u{2800}]/gu;
 
-/** The name's own step: drops NAME_BLANK characters and keeps the emoji sequences it matches. */
+/**
+ * Step two keeps these whole, as groups 1 to 4, and drops every other character of step two's set:
+ *   1. a flag: U+1F3F4, 2 to 7 tag digits or small tag letters, the cancel tag (the flag of Scotland);
+ *   2. a keycap: a digit, # or *, U+FE0F, U+20E3;
+ *   3. emoji joined by U+200D, each one with an optional U+FE0F or skin tone (a woman and a laptop, a red heart);
+ *   4. U+200C between two letters, where Persian and other scripts need it to show a word right.
+ */
+const NAME_JOINERS =
+  /(\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{2,7}\u{E007F})|([0-9#*]\u{FE0F}\u{20E3})|(\p{Extended_Pictographic}(?:\u{FE0F}|[\u{1F3FB}-\u{1F3FF}])?(?:\u{200D}\p{Extended_Pictographic}(?:\u{FE0F}|[\u{1F3FB}-\u{1F3FF}])?)*)|((?<=[\p{L}\p{M}])\u{200C}(?=\p{L}))|\u{200C}|\u{200D}|\u{FE0F}|[\u{E0020}-\u{E007F}]/gu;
+
+/** The name's own step: drops what draws nothing and keeps the emoji sequences and the joins between letters. */
 function dropBlank(text: string): string {
-  return text.replace(NAME_BLANK, (_all, flag: string | undefined, joined: string | undefined) => flag ?? joined ?? "");
+  return text
+    .replace(NAME_BLANK, "")
+    .replace(
+      NAME_JOINERS,
+      (_all, flag?: string, keycap?: string, emoji?: string, between?: string) => flag ?? keycap ?? emoji ?? between ?? "",
+    );
 }
 
 /**

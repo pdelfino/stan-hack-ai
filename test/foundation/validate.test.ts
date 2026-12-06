@@ -13,6 +13,10 @@ const JOINED_EMOJI = [
   ["a family of three", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
   ["a heart on fire", "\u{2764}\u{FE0F}\u{200D}\u{1F525}"],
   ["the flag of Scotland", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"],
+  ["a red heart", "\u{2764}\u{FE0F}"],
+  ["the keycap one", "1\u{FE0F}\u{20E3}"],
+  ["a rainbow flag", "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}"],
+  ["a woman running", "\u{1F3C3}\u{200D}\u{2640}\u{FE0F}"],
 ] as const;
 
 describe("cleanName", () => {
@@ -46,7 +50,39 @@ describe("cleanName", () => {
     ["U+E0000, the first tag character", "\u{E0000}"],
     ["U+E0041, a tag letter", "\u{E0041}"],
     ["U+E007F, the last tag character", "\u{E007F}"],
+    ["U+034F, the combining grapheme joiner", "\u{34F}"],
+    ["U+FE0F, the emoji variation selector", "\u{FE0F}"],
+    ["U+FE00, the first variation selector", "\u{FE00}"],
+    ["U+E0100, a supplementary variation selector", "\u{E0100}"],
+    ["U+200C, the zero width non-joiner", "\u{200C}"],
+    ["U+2062, the invisible times", "\u{2062}"],
+    ["U+1D173, a musical format character", "\u{1D173}"],
+    ["U+FFF9, the interlinear annotation anchor", "\u{FFF9}"],
+    ["U+1BCA0, a shorthand format character", "\u{1BCA0}"],
+    ["U+180B, a Mongolian variation selector", "\u{180B}"],
+    ["U+17B4, a Khmer inherent vowel", "\u{17B4}"],
   ] as const;
+
+  it("refuses a name of the Hangul filler and the combining grapheme joiner, in either order", () => {
+    expect(cleanName("\u{3164}\u{34F}")).toBeNull();
+    expect(cleanName("\u{34F}\u{3164}")).toBeNull();
+    expect(cleanName("\u{2800}\u{34F}\u{FE0F}\u{200D}\u{200C}")).toBeNull();
+  });
+
+  it("refuses a name made of any one default ignorable code point, every one of them", () => {
+    const ignorable = /\p{Default_Ignorable_Code_Point}/u;
+    const accepted: string[] = [];
+    let checked = 0;
+    for (let point = 0; point <= 0x10ffff; point++) {
+      if (point >= 0xd800 && point <= 0xdfff) continue;
+      const character = String.fromCodePoint(point);
+      if (!ignorable.test(character)) continue;
+      checked += 1;
+      if (cleanName(character) !== null || cleanName(`${character}${character}`) !== null) accepted.push(point.toString(16));
+    }
+    expect(checked).toBeGreaterThan(4000);
+    expect(accepted).toEqual([]);
+  });
 
   it.each(BLANK)("refuses a name made only of %s", (_label, blank) => {
     expect(cleanName(blank)).toBeNull();
@@ -72,6 +108,55 @@ describe("cleanName", () => {
     expect(cleanName("Ana\u{E0067}\u{E0062}\u{E007F}")).toBe("Ana");
     expect(cleanName("\u{200D}\u{200D}")).toBeNull();
     expect(cleanName("\u{E0067}\u{E0062}\u{E007F}")).toBeNull();
+  });
+
+  it("keeps U+FE0F and U+200D only inside an emoji sequence", () => {
+    expect(cleanName("Ana\u{FE0F}")).toBe("Ana");
+    expect(cleanName("1\u{FE0F}")).toBe("1");
+    expect(cleanName("Ana \u{2764}\u{FE0F}")).toBe("Ana \u{2764}\u{FE0F}");
+    expect(cleanName("\u{200D}\u{FE0F}")).toBeNull();
+    expect(cleanName("\u{FE0F}\u{200D}\u{FE0F}")).toBeNull();
+    // A joiner with an emoji on one side only goes; the emoji stays.
+    expect(cleanName("\u{1F469}\u{200D}\u{200D}\u{1F4BB}")).toBe("\u{1F469}\u{1F4BB}");
+  });
+
+  it("keeps tag characters only in a flag: 2 to 7 tag digits or small tag letters, then the cancel tag", () => {
+    const flag = (tags: string) => `\u{1F3F4}${tags}\u{E007F}`;
+    expect(cleanName(`Ana ${flag("\u{E0067}\u{E0062}")}`)).toBe(`Ana ${flag("\u{E0067}\u{E0062}")}`);
+    expect(cleanName(`Ana ${flag("\u{E0031}\u{E0032}\u{E0061}")}`)).toBe(`Ana ${flag("\u{E0031}\u{E0032}\u{E0061}")}`);
+    // Too short, too long, capital tag letters, tag spaces, or no cancel tag: the black flag stays, the tags go.
+    for (const tags of ["\u{E0067}", "\u{E0067}".repeat(8), "\u{E0047}\u{E0042}", "\u{E0020}\u{E0020}"]) {
+      expect(cleanName(`Ana ${flag(tags)}`)).toBe("Ana \u{1F3F4}");
+    }
+    expect(cleanName("Ana \u{1F3F4}\u{E0067}\u{E0062}")).toBe("Ana \u{1F3F4}");
+  });
+
+  it("keeps U+200C between two letters, where Persian needs it, and drops it anywhere else", () => {
+    const persian = "\u{645}\u{6CC}\u{200C}\u{634}\u{648}\u{62F}";
+    expect(cleanName(persian)).toBe(persian);
+    expect(cleanName("Ana\u{200C}")).toBe("Ana");
+    expect(cleanName("\u{200C}Ana")).toBe("Ana");
+    expect(cleanName("Ana \u{200C} Souza")).toBe("Ana Souza");
+    expect(cleanName("\u{200C}\u{200C}")).toBeNull();
+    // Between a Hangul filler and a letter it does not count as between letters: the filler goes first.
+    expect(cleanName("\u{3164}\u{200C}\u{3164}")).toBeNull();
+  });
+
+  it("cleans a very long name quickly, whatever it is made of", () => {
+    const long = [
+      "\u{1F469}\u{200D}".repeat(100_000),
+      `\u{1F3F4}${"\u{E0067}".repeat(100_000)}`,
+      `\u{1F3F4}${"\u{E0067}".repeat(50)}`.repeat(4000),
+      "\u{1F469}\u{FE0F}".repeat(100_000),
+      "\u{1F469}\u{200D}a".repeat(100_000),
+      "a\u{200C}".repeat(100_000),
+      "\u{3164}".repeat(1_000_000),
+    ];
+    for (const text of long) {
+      const start = performance.now();
+      cleanName(text);
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
   });
 
   it.each(JOINED_EMOJI)("keeps %s whole in a name", (_label, emoji) => {

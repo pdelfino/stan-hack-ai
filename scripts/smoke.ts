@@ -22,10 +22,20 @@ function said(reply: Reply): string {
   return `status ${reply.status}${reply.location ? ` to ${reply.location}` : ""}, "${glimpse(reply.body, 90)}"`;
 }
 
-function letters(n: number): string {
+/** The run's tag: n characters from a-z and 0-9, in every name this run makes. */
+function randomTag(n: number): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
   let out = "";
-  for (let i = 0; i < n; i++) out += "abcdefghijklmnopqrstuvwxyz"[randomInt(26)];
+  for (let i = 0; i < n; i++) out += chars[randomInt(chars.length)];
   return out;
+}
+
+/** Adds to the cleanup the people named exactly name (a name of this run); returns how many there are. */
+function collectByName(name: string): number {
+  need(/^Smoke [A-Za-z]+ [a-z0-9]{8}$/.test(name), "a name outside this run's pattern");
+  const rows = d1(dir, where, `SELECT slug FROM people WHERE name = ${lit(name)}`)[0] ?? [];
+  for (const row of rows) if (typeof row.slug === "string" && SLUG.test(row.slug)) made.slugs.add(row.slug);
+  return rows.length;
 }
 
 function last4(value: string): string {
@@ -89,10 +99,11 @@ function redirectedTo(reply: Reply, pattern: RegExp, what: string): string {
 
 // ---------- the people ----------
 
-const tag = letters(4);
+const tag = randomTag(8);
 const hostName = `Smoke Host ${tag}`;
 const anaName = `Smoke Ana ${tag}`;
 const beaName = `Smoke Bea ${tag}`;
+const strayName = `Smoke Stray ${tag}`;
 const host = new Browser(base, "the host");
 const ana = new Browser(base, "Ana");
 const bea = new Browser(base, "Bea");
@@ -139,7 +150,9 @@ async function meeting(): Promise<void> {
 
   const ok2 = await step("2. the operator approves the host (is_root = 1)", async () => {
     need(SLUG.test(slugs.host), "the host's slug has unexpected characters");
-    d1(dir, where, `UPDATE people SET is_root = 1 WHERE slug = ${lit(slugs.host)}`);
+    d1(dir, where, `UPDATE people SET is_root = 1 WHERE slug = ${lit(slugs.host)} AND name = ${lit(hostName)}`);
+    const rows = d1(dir, where, `SELECT is_root FROM people WHERE slug = ${lit(slugs.host)}`)[0] ?? [];
+    need(rows.length === 1 && Number(rows[0]?.is_root) === 1, `${rows.length} people with that slug, is_root ${rows[0]?.is_root}`);
     const page = await host.get("/host");
     need(page.body.includes('action="/events"'), `/host shows no form to open an event: "${glimpse(page.body)}"`);
     return undefined;
@@ -176,9 +189,8 @@ async function meeting(): Promise<void> {
     const again = await replay.post("/c", { ticket: anaTicket, name: anaName });
     need(again.status >= 400 && again.status < 500, `the replay: ${said(again)}`);
     need(!replay.has("thomas_key"), "the replay was given an account cookie");
-    const rows = d1(dir, where, `SELECT slug FROM people WHERE name = ${lit(anaName)}`)[0] ?? [];
-    for (const row of rows) if (typeof row.slug === "string" && SLUG.test(row.slug)) made.slugs.add(row.slug);
-    need(rows.length === 1, `${rows.length} people are named "${anaName}"`);
+    const named = collectByName(anaName);
+    need(named === 1, `${named} people are named "${anaName}"`);
     return `status ${again.status}`;
   });
 
@@ -256,7 +268,12 @@ async function meeting(): Promise<void> {
     need(page.body.includes(note), `${path} does not hold the sentence: "${glimpse(page.body)}"`);
     const go = await stranger.get(`${path}/go`);
     need(go.status === 302, `${path}/go: ${said(go)}`);
-    return `link /r/${referralSlug}, /go to ${go.location}`;
+    const rows = d1(dir, where, `SELECT note_source FROM referrals WHERE slug = ${lit(referralSlug)}`)[0] ?? [];
+    const source = String(rows[0]?.note_source ?? "none");
+    if (process.env.SMOKE_EXPECT_MODEL === "1") {
+      need(source === "model", `the note was written by: ${source}, and SMOKE_EXPECT_MODEL=1 wants model`);
+    }
+    return `link /r/${referralSlug}, /go to ${go.location}, the note was written by: ${source}`;
   });
 }
 
@@ -267,7 +284,14 @@ async function always(): Promise<void> {
       ["another site", "https://smoke-elsewhere.example"],
     ] as const) {
       const stranger = new Browser(base, label);
-      const sent = await stranger.post("/host", { name: `Smoke Stray ${tag}` }, origin);
+      let sent: Reply;
+      try {
+        sent = await stranger.post("/host", { name: strayName }, origin);
+      } finally {
+        // A broken origin rule makes a person: it goes in the cleanup, found by this run's exact name.
+        const stray = collectByName(strayName);
+        need(stray === 0, `${label}: ${stray} people named "${strayName}" were made (they go in the cleanup)`);
+      }
       need(sent.status >= 400 && sent.status < 500, `${label}: ${said(sent)}`);
       need(!stranger.has("thomas_key"), `${label} was given an account cookie`);
     }

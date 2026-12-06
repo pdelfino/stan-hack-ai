@@ -25,6 +25,8 @@ export const WHAT_IT_DOES = "Scan this code with the camera of your other device
 export const THE_RISK = `Show this code only to your own device: whoever scans it within ${CODE_MAX_AGE_SECONDS} seconds can use your account.`;
 export const SCAN_LINE = "Scan with the camera of your other device";
 export const NO_ACCOUNT_LINE = "There is no account in this browser yet.";
+export const HOW_TO_GET_ONE = "Go to an event and scan the code on the host's screen with your camera. That makes your account.";
+export const ACCOUNT_ELSEWHERE = "If your account is on another device, open this page there. Then scan the code it shows with this device.";
 export const REMOVED_LINE = "This account is under review and cannot be used on another device.";
 export const OLD_CODE_LINE = "This code is too old. Show it again.";
 export const OLD_TICKET_LINE = "This page is too old. Show the code again.";
@@ -68,8 +70,8 @@ export const devicePage: Handler = async (_req, ctx) => {
     const body = h`<div class="stack loose">
 <h1>${DEVICE_TITLE}</h1>
 <p>${NO_ACCOUNT_LINE}</p>
-<p>Go to an event and scan the code on the host's screen with your camera. That makes your account.</p>
-<p>If your account is on another device, open this page there. Then scan the code it shows with this device.</p>
+<p>${HOW_TO_GET_ONE}</p>
+<p>${ACCOUNT_ELSEWHERE}</p>
 ${linkButton("/host", "Host an event", "quiet")}
 </div>`;
     return respondHtml(layout({ title: DEVICE_TITLE, body }));

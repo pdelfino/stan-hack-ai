@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { STAMP_TTL_SECONDS } from "../../src/config";
 import { MIN_ACCOUNTS_WITH_STAMPS, REASON_LOW_TRUST, REASON_NO_PATH } from "../../src/detector/rank";
-import { liveGraph, liveRanking, replaceFlagsStatements } from "../../src/domain/flags";
-import { DETECT_BUTTON, FLAGGED_LINE, tooSmallLine } from "../../src/routes/trust";
+import { liveGraph, liveRanking, roomFlagsStatements } from "../../src/domain/flags";
+import { DETECT_BUTTON, FLAGGED_LINE, NO_HOST_STAMP_LINE, NO_PATH_HELP_LINE, tooSmallLine } from "../../src/routes/trust";
 import { esc } from "../../src/ui/html";
 import { makeApp, type TestApp } from "../helpers/app";
 import { buildRoom, countQueries, flaggedIds, itemOf, rowCounts } from "./util";
@@ -228,7 +228,8 @@ describe("the button", () => {
     const live = await liveRanking(app.db, app.clock.now);
     expect(live.suspects.length).toBeGreaterThan(100);
     expect(live.suspects.every((s) => s.reason === REASON_NO_PATH)).toBe(true);
-    for (const statement of replaceFlagsStatements(live.suspects, app.clock.now)) {
+    const roomIds = [room.host.person.id, ...room.honest.map((p) => p.id), ...loners];
+    for (const statement of roomFlagsStatements(roomIds, live.suspects, app.clock.now)) {
       expect(statement.params.length).toBeLessThanOrEqual(100);
     }
 
@@ -286,5 +287,131 @@ describe("the live graph", () => {
       await app.addStamp(event.id, ana.person.id, host.person.id);
     }
     expect((await liveGraph(app.db, app.clock.now)).edges).toHaveLength(1);
+  });
+});
+
+/** Inserts a flag row by hand, as if an earlier press had written it. */
+async function setFlag(app: TestApp, personId: string): Promise<void> {
+  await app.db.run("INSERT INTO flags (person_id, score, reason, run_at) VALUES (?, 0, ?, ?)", personId, REASON_LOW_TRUST, 1);
+}
+
+describe("a host decides about their own room", () => {
+  it("writes and clears only rows of people checked in to the room of the press", async () => {
+    const app = await makeApp();
+    const a = await buildRoom(app, { honest: 15, ring: 5 });
+    const b = await buildRoom(app, { honest: 15, ring: 5, ringName: "Group" });
+    const aRing = a.ring.map((p) => p.id);
+    const bRing = b.ring.map((p) => p.id);
+    // Both groups are flagged by the detector, which ranks the whole graph.
+    const suspects = (await liveRanking(app.db, app.clock.now)).suspects.map((s) => s.id);
+    for (const id of [...aRing, ...bRing]) expect(suspects).toContain(id);
+
+    // Rows set before the press: one in A the detector does not flag, one of a person only in B.
+    await setFlag(app, a.honest[0]!.id);
+    await setFlag(app, b.honest[0]!.id);
+
+    expect((await detect(app, a.event.id, a.host.cookie)).status).toBe(303);
+    // A's group written, A's stale row cleared; B's row still there, B's group never written by A's press.
+    expect(await flaggedIds(app)).toEqual(sorted([...aRing, b.honest[0]!.id]));
+    // What the detector says about room A now matches the table: no button there. Room B still differs.
+    expect((await fragment(app, a.event.id, a.host.cookie)).html).not.toContain(DETECT_BUTTON);
+    expect((await fragment(app, b.event.id, b.host.cookie)).html).toContain(DETECT_BUTTON);
+
+    expect((await detect(app, b.event.id, b.host.cookie)).status).toBe(303);
+    expect(await flaggedIds(app)).toEqual(sorted([...aRing, ...bRing]));
+    expect((await fragment(app, b.event.id, b.host.cookie)).html).not.toContain(DETECT_BUTTON);
+  });
+
+  it("a person checked in to both rooms follows the press of either", async () => {
+    const app = await makeApp();
+    const a = await buildRoom(app, { honest: 15, ring: 5 });
+    const b = await buildRoom(app, { honest: 15, ring: 0 });
+    const shared = a.ring[0]!;
+    await app.addCheckin(b.event.id, shared.id);
+
+    // B's press puts the shared person under review, and no one of A's group who is not in B.
+    await detect(app, b.event.id, b.host.cookie);
+    expect(await flaggedIds(app)).toEqual([shared.id]);
+
+    // A's press writes the rest of A's group.
+    await detect(app, a.event.id, a.host.cookie);
+    expect(await flaggedIds(app)).toEqual(sorted(a.ring.map((p) => p.id)));
+
+    // The group gets stamps with honest people; B's press takes the shared person out and leaves A's rows.
+    for (let i = 0; i < a.ring.length; i++) {
+      await app.addStamp(a.event.id, a.host.person.id, a.ring[i]!.id);
+      for (const k of [5, 9]) await app.addStamp(a.event.id, a.ring[i]!.id, a.honest[(i + k) % a.honest.length]!.id);
+    }
+    expect((await liveRanking(app.db, app.clock.now)).suspects.map((s) => s.id)).not.toContain(shared.id);
+    await detect(app, b.event.id, b.host.cookie);
+    expect(await flaggedIds(app)).toEqual(sorted(a.ring.slice(1).map((p) => p.id)));
+    await detect(app, a.event.id, a.host.cookie);
+    expect(await flaggedIds(app)).toEqual([]);
+  });
+});
+
+describe("a host with no stamp in the room", () => {
+  async function hostWithoutStamps(app: TestApp) {
+    const host = await app.addPerson({ name: "Hana Host", root: true });
+    const event = await app.addEvent(host.person.id);
+    const guests = [];
+    for (let i = 0; i < 12; i++) {
+      const { person } = await app.addPerson({ name: `Guest ${i + 1}` });
+      await app.addCheckin(event.id, person.id);
+      guests.push(person);
+    }
+    for (let i = 0; i < guests.length; i++) await app.addStamp(event.id, guests[i]!.id, guests[(i + 1) % guests.length]!.id);
+    return { host, event, guests };
+  }
+
+  it("sees the notice, the list without flags and no button; the POST answers 409 and writes nothing", async () => {
+    const app = await makeApp();
+    const { host, event, guests } = await hostWithoutStamps(app);
+    // The detector alone would flag every guest.
+    expect((await liveRanking(app.db, app.clock.now)).suspects).toHaveLength(guests.length);
+
+    const { html } = await fragment(app, event.id, host.cookie);
+    expect(html).toContain(esc(NO_HOST_STAMP_LINE));
+    for (const guest of guests) expect(itemOf(html, guest.name)).not.toBe("");
+    expect(html).not.toContain(FLAGGED_LINE);
+    expect(html).not.toContain(DETECT_BUTTON);
+    expect(html).not.toContain(esc(NO_PATH_HELP_LINE));
+
+    const before = await rowCounts(app);
+    const res = await detect(app, event.id, host.cookie);
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain(esc(NO_HOST_STAMP_LINE));
+    expect(await rowCounts(app)).toEqual(before);
+    expect(await flaggedIds(app)).toEqual([]);
+  });
+
+  it("loses the notice once the host stamps with one guest", async () => {
+    const app = await makeApp();
+    const { host, event, guests } = await hostWithoutStamps(app);
+    await app.addStamp(event.id, host.person.id, guests[0]!.id);
+    const { html } = await fragment(app, event.id, host.cookie);
+    expect(html).not.toContain(esc(NO_HOST_STAMP_LINE));
+    expect((await detect(app, event.id, host.cookie)).status).toBe(303);
+  });
+});
+
+describe("the line about accounts with no chain to a host", () => {
+  it("appears when an account of the room is flagged for no chain", async () => {
+    const app = await makeApp();
+    const room = await buildRoom(app, { honest: 15, ring: 2, bridges: 0 });
+    const { html } = await fragment(app, room.event.id, room.host.cookie);
+    expect(itemOf(html, room.ring[0]!.name)).toContain(esc(REASON_NO_PATH));
+    expect(itemOf(html, room.ring[0]!.name)).toContain("No chain of stamps to a host yet");
+    expect(html).not.toContain("No path to a host");
+    expect(html).toContain(esc(NO_PATH_HELP_LINE));
+  });
+
+  it("does not appear when no account is flagged for that reason", async () => {
+    const app = await makeApp();
+    const room = await buildRoom(app, { honest: 15, ring: 5 });
+    const { html } = await fragment(app, room.event.id, room.host.cookie);
+    expect(html).toContain(esc(REASON_LOW_TRUST));
+    expect(html).not.toContain(esc(REASON_NO_PATH));
+    expect(html).not.toContain(esc(NO_PATH_HELP_LINE));
   });
 });

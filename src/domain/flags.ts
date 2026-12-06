@@ -1,7 +1,7 @@
 // Slice: trust.
 // The detector (src/detector/rank.ts) on the live database, and the flags table it suggests.
-// The detector suggests and the host decides: nothing here writes a flag on its own. replaceFlags runs only when
-// the host presses the button (POST /e/:event/host/detect).
+// The detector suggests and the host decides: nothing here writes a flag on its own. writeRoomFlags runs only when
+// the host presses the button (POST /e/:event/host/detect), and only for the people of that host's room.
 //
 // Cost: liveGraph reads the database twice, whatever the size of the graph. The ranking runs in memory.
 import { findSuspects, type Graph, type Ranked, rank, type Suspect } from "../detector/rank";
@@ -71,12 +71,28 @@ export async function liveRanking(db: Db, now: number): Promise<LiveRanking> {
   return { graph, ranked, suspects, accountsWithStamps: withStamps.size };
 }
 
-/** Every row of the flags table. One query. */
-export function listFlags(db: Db): Promise<Flag[]> {
-  return db.all<Flag>("SELECT person_id, score, reason, run_at FROM flags ORDER BY person_id");
+/**
+ * The rows of the flags table for the people of one room: an active check-in at this event, not removed by the
+ * operator (the same people as the host's list). One query.
+ */
+export function listRoomFlags(db: Db, eventId: string): Promise<Flag[]> {
+  return db.all<Flag>(
+    `SELECT f.person_id, f.score, f.reason, f.run_at
+     FROM flags f
+     JOIN checkins c ON c.person_id = f.person_id AND c.event_id = ? AND c.removed_at IS NULL
+     JOIN people p ON p.id = f.person_id AND p.removed_at IS NULL
+     ORDER BY f.person_id`,
+    eventId,
+  );
 }
 
-/** True when the people in the flags table are not exactly these suspects. */
+/** The suspects that are among these people, in the detector's order. */
+export function suspectsIn(suspects: Suspect[], personIds: Iterable<string>): Suspect[] {
+  const wanted = new Set(personIds);
+  return suspects.filter((suspect) => wanted.has(suspect.id));
+}
+
+/** True when the people in these flag rows are not exactly these suspects. */
 export function flagsDiffer(flags: Flag[], suspects: Suspect[]): boolean {
   if (flags.length !== suspects.length) return true;
   const held = new Set(flags.map((flag) => flag.person_id));
@@ -84,13 +100,35 @@ export function flagsDiffer(flags: Flag[], suspects: Suspect[]): boolean {
 }
 
 /**
- * The statements that make the flags table hold exactly these suspects: one DELETE, then INSERTs of at most
- * FLAG_ROWS_PER_STATEMENT rows each, so no statement binds more than 100 values. Run them in one batch.
+ * True when this host has a stamp that counts with at least one of these people. Trust starts at hosts and flows
+ * along stamps: without one, nobody in the room has a chain to this host, and the detector has nothing to follow.
+ * Reads the graph already loaded; no query.
  */
-export function replaceFlagsStatements(suspects: Suspect[], runAt: number): Statement[] {
-  const statements: Statement[] = [{ sql: "DELETE FROM flags", params: [] }];
-  for (let start = 0; start < suspects.length; start += FLAG_ROWS_PER_STATEMENT) {
-    const chunk = suspects.slice(start, start + FLAG_ROWS_PER_STATEMENT);
+export function hostHasStampIn(graph: Graph, hostId: string, personIds: Iterable<string>): boolean {
+  const room = new Set(personIds);
+  room.delete(hostId);
+  return graph.edges.some(([a, b]) => (a === hostId && room.has(b)) || (b === hostId && room.has(a)));
+}
+
+/** At most this many ids in one DELETE, so no statement binds more than 100 values. */
+export const FLAG_IDS_PER_DELETE = 100;
+
+/**
+ * The statements that make the flags rows of these people (one room) hold exactly these suspects: DELETEs of the
+ * rows of these people, at most FLAG_IDS_PER_DELETE ids each, then INSERTs of at most FLAG_ROWS_PER_STATEMENT rows
+ * each. A suspect who is not one of these people is not written. A row of anyone else is left as it is.
+ * Run them in one batch.
+ */
+export function roomFlagsStatements(personIds: string[], suspects: Suspect[], runAt: number): Statement[] {
+  const ids = [...new Set(personIds)];
+  const toWrite = suspectsIn(suspects, ids);
+  const statements: Statement[] = [];
+  for (let start = 0; start < ids.length; start += FLAG_IDS_PER_DELETE) {
+    const chunk = ids.slice(start, start + FLAG_IDS_PER_DELETE);
+    statements.push({ sql: `DELETE FROM flags WHERE person_id IN (${chunk.map(() => "?").join(", ")})`, params: chunk });
+  }
+  for (let start = 0; start < toWrite.length; start += FLAG_ROWS_PER_STATEMENT) {
+    const chunk = toWrite.slice(start, start + FLAG_ROWS_PER_STATEMENT);
     statements.push({
       sql: `INSERT INTO flags (person_id, score, reason, run_at) VALUES ${chunk.map(() => "(?, ?, ?, ?)").join(", ")}`,
       params: chunk.flatMap((suspect) => [suspect.id, suspect.score, suspect.reason, runAt]),
@@ -99,7 +137,8 @@ export function replaceFlagsStatements(suspects: Suspect[], runAt: number): Stat
   return statements;
 }
 
-/** Rewrites the flags table to these suspects, all or nothing. An account that is no longer a suspect leaves it. */
-export function replaceFlags(db: Db, suspects: Suspect[], runAt: number): Promise<void> {
-  return db.batch(replaceFlagsStatements(suspects, runAt));
+/** Writes the flags of one room, all or nothing. Rows of people outside the room are not touched. */
+export async function writeRoomFlags(db: Db, personIds: string[], suspects: Suspect[], runAt: number): Promise<void> {
+  const statements = roomFlagsStatements(personIds, suspects, runAt);
+  if (statements.length > 0) await db.batch(statements);
 }

@@ -271,7 +271,7 @@ export const referralPage: Handler = async (req, ctx, params) => {
   const body = h`<div class="stack"><h1>${author} and ${subject} ${CLAIM}.</h1>
 <p>${referral.event_title}, ${referral.event_city}, ${formatDate(referral.met_at)}.</p>
 <p class="muted">${author} wrote:</p><p class="big">“${referral.note_raw}”</p>${offer}</div>`;
-  return respondHtml(layout({ title, body, me: ctx.me }));
+  return respondHtml(layout({ title, body, me: ctx.me, origin: ctx.origin }));
 };
 
 /**

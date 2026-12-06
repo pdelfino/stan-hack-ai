@@ -139,7 +139,7 @@ ${badgeBlock(state)}
 <section class="stack tight"><h2>Where this comes from</h2>${parts}</section>
 ${metLink}${wrote}
 </div>`;
-  return respondHtml(layout({ title: person.name, body, me: ctx.me }));
+  return respondHtml(layout({ title: person.name, body, me: ctx.me, origin: ctx.origin }));
 };
 
 /** The /me page of a signed-in person. error and typed: the form again after a refusal. */

@@ -10,6 +10,7 @@ import {
   withSecurityHeaders,
 } from "../../src/lib/http";
 import { h } from "../../src/ui/html";
+import { brandMark } from "../../src/ui/logo";
 import { makeApp, TEST_ORIGIN } from "../helpers/app";
 
 function post(headers: Record<string, string>, body?: string): Request {
@@ -253,7 +254,7 @@ describe("errorPage", () => {
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
     const html = await res.text();
     expect(html).toMatch(/^<!doctype html>/);
-    expect(html).toContain(`<a class="brand" href="/">${APP_NAME}</a>`);
+    expect(html).toContain(`<a class="brand" href="/">${brandMark()}${APP_NAME}</a>`);
     expect(html).toContain('<p class="error">This page does not exist.</p>');
   });
 

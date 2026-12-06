@@ -18,6 +18,7 @@ import {
   qrBlock,
   roomMap,
 } from "../../src/ui/layout";
+import { brandMark } from "../../src/ui/logo";
 import { qrSvg } from "../../src/ui/qr";
 
 const ANA: Person = {
@@ -73,8 +74,8 @@ describe("layout", () => {
     expect(APP_JS_PATH.startsWith("/app.js")).toBe(true);
   });
 
-  it("has a header with the app name linking to the start", () => {
-    expect(layout({ title: "x", body: h`` }).value).toContain(`<a class="brand" href="/">${APP_NAME}</a>`);
+  it("has a header with the mark and the app name linking to the start", () => {
+    expect(layout({ title: "x", body: h`` }).value).toContain(`<a class="brand" href="/">${brandMark()}${APP_NAME}</a>`);
   });
 
   it("has a footer with the claim and a link to /about", () => {

@@ -6,7 +6,9 @@
 // So every page is made of the helpers and the classes below, written with the h template (src/ui/html.ts).
 //
 // Helpers (each returns SafeHtml; each escapes the text it is given):
-//   layout({ title, body, wide?, me? })     The whole document. Pass me: ctx.me to show the navigation. wide: the host's screen.
+//   layout({ title, body, wide?, me?, origin? })   The whole document. Pass me: ctx.me to show the navigation. wide: the host's screen.
+//                                           Pass origin: ctx.origin only on a page a stranger opens from a shared link:
+//                                           a messaging app then shows the name, the title and the picture next to the link.
 //   badge(state, detail?)                   "met": the stamp. "pending": a dashed mark that says "Not yet". "review": "Under review".
 //                                           detail is one short line beside it ("1 of 2"). Only "met" writes BADGE_NAME.
 //   poll(url, everySeconds, initial)        A region the browser refreshes from url (a fragment made with respondHtml).
@@ -55,6 +57,7 @@ import { APP_NAME, BADGE_NAME, CLAIM } from "../brand";
 import type { Person } from "../types";
 import { APP_CSS_PATH, APP_JS_PATH } from "./assets";
 import { h, raw, type SafeHtml } from "./html";
+import { APPLE_TOUCH_ICON_PATH, brandMark, OG_PICTURE_HEIGHT, OG_PICTURE_PATH, OG_PICTURE_WIDTH, TAB_ICON } from "./logo";
 
 export interface PageOptions {
   /** Shown in the tab as "<title> · <APP_NAME>". */
@@ -64,6 +67,13 @@ export interface PageOptions {
   wide?: boolean;
   /** The signed-in person: adds the navigation (Me: /me, My links: /me/links). */
   me?: Person | null;
+  /**
+   * The site's public address, ctx.origin: "https://thomas.example.dev". A slash at its end is dropped.
+   * Only for a page a stranger opens from a shared link. It adds what a messaging app reads to show the link:
+   * the name of the app, the text of the tab, one sentence and the picture, by its whole address.
+   * Left out, or not an http(s) address: the page has none of it.
+   */
+  origin?: string;
 }
 
 export type ButtonKind = "primary" | "quiet" | "danger";
@@ -94,13 +104,8 @@ export interface MapNode {
   root?: boolean;
 }
 
-/** The mark in the browser tab: the stamp's frame with the first letter of the name. */
-const ICON = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#f5f0e6"/>' +
-    '<g transform="rotate(-6 32 32)" fill="none" stroke="#c0341d"><rect x="9" y="9" width="46" height="46" rx="6" stroke-width="3"/>' +
-    '<rect x="14.5" y="14.5" width="35" height="35" rx="3" stroke-width="1.5"/></g>' +
-    `<text x="32" y="43" text-anchor="middle" font-family="Georgia, serif" font-size="30" font-weight="700" fill="#c0341d">${APP_NAME.slice(0, 1)}</text></svg>`,
-)}`;
+/** The sentence under every page. The preview of a link says the same one. */
+const ONE_CLAIM = `${APP_NAME} says one thing about a person: ${CLAIM}.`;
 
 /**
  * A path of this app or an http(s) URL, as it is. Anything else (javascript:, data:, "//host") becomes "#".
@@ -122,28 +127,54 @@ function buttonClass(kind: ButtonKind | undefined): string {
 }
 
 /**
- * The whole document: doctype, <html lang="en">, head (title, viewport, /app.css, /app.js with defer),
- * a header with the app name linking to /, the body, and a footer with the claim and a link to /about.
+ * What a messaging app reads to show a link someone sent: the name of the app, the text of the tab, one sentence
+ * and the picture. The picture is named by its whole address, because the app that shows the link has no page
+ * to read "/og.png" against. So there is nothing here unless origin is an http(s) address.
+ * The slashes at the end of origin are dropped first: "https://thomas.example.dev/" is the same site, and its
+ * picture is at "/og.png", not at "//og.png".
+ * tabTitle is the text of <title>: the preview of a link never says more than the tab of its page does.
+ */
+function linkPreview(tabTitle: string, origin: string | undefined): SafeHtml | null {
+  const site = origin?.replace(/\/+$/, "");
+  if (site === undefined || !/^https?:\/\//i.test(site)) return null;
+  return h`<meta property="og:site_name" content="${APP_NAME}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${tabTitle}">
+<meta property="og:description" content="${ONE_CLAIM}">
+<meta property="og:image" content="${site}${OG_PICTURE_PATH}">
+<meta property="og:image:width" content="${OG_PICTURE_WIDTH}">
+<meta property="og:image:height" content="${OG_PICTURE_HEIGHT}">
+<meta name="twitter:card" content="summary_large_image">
+`;
+}
+
+/**
+ * The whole document: doctype, <html lang="en">, head (title, viewport, the icon of the tab and of a phone's
+ * bookmark, /app.css, /app.js with defer, and with origin what a messaging app reads to show the link),
+ * a header with the mark and the app name linking to /, the body, and a footer with the claim and a link to /about.
+ * The mark is hidden from assistive technology, so the link in the header is named by the app name alone.
  */
 export function layout(opts: PageOptions): SafeHtml {
   const nav = opts.me
     ? h`<nav class="nav" aria-label="Your pages"><a href="/me">Me</a><a href="/me/links">My links</a></nav>`
     : null;
+  const tabTitle = `${opts.title} · ${APP_NAME}`;
   return h`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f5f0e6">
-<title>${opts.title} · ${APP_NAME}</title>
-<link rel="icon" href="${ICON}">
+<title>${tabTitle}</title>
+${linkPreview(tabTitle, opts.origin)}<link rel="icon" href="${TAB_ICON}">
+<link rel="apple-touch-icon" href="${APPLE_TOUCH_ICON_PATH}">
 <link rel="stylesheet" href="${APP_CSS_PATH}">
 <script src="${APP_JS_PATH}" defer></script>
 </head>
 <body${opts.wide ? raw(' class="wide"') : null}>
-<header class="top"><div class="top-in"><a class="brand" href="/">${APP_NAME}</a>${nav}</div></header>
+<header class="top"><div class="top-in"><a class="brand" href="/">${brandMark()}${APP_NAME}</a>${nav}</div></header>
 <main class="page">${opts.body}</main>
-<footer class="foot"><div class="foot-in"><p>${APP_NAME} says one thing about a person: ${CLAIM}. <a href="/about">What that says, and what it does not</a></p></div></footer>
+<footer class="foot"><div class="foot-in"><p>${ONE_CLAIM} <a href="/about">What that says, and what it does not</a></p></div></footer>
 </body>
 </html>
 `;

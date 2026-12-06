@@ -36,7 +36,7 @@ ${badge("met")}
 </ol>
 </section>
 </div>`;
-  return respondHtml(layout({ title: TAGLINE, body, me: ctx.me }));
+  return respondHtml(layout({ title: TAGLINE, body, me: ctx.me, origin: ctx.origin }));
 };
 
 /**
@@ -63,5 +63,5 @@ export const about: Handler = (_req, ctx) => {
 </section>
 ${linkButton("/", "Back to the start", "quiet")}
 </div>`;
-  return respondHtml(layout({ title: "What a stamp says", body, me: ctx.me }));
+  return respondHtml(layout({ title: "What a stamp says", body, me: ctx.me, origin: ctx.origin }));
 };

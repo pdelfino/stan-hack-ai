@@ -10,3 +10,13 @@ CREATE TABLE stamp_near (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (stamp_id, person_id)
 );
+
+-- A void pending stamp that the pair starts again keeps its row in stamps but gets a new id (INSERT_STAMP in
+-- src/domain/stamps.ts). What the phones sent for the old stamp is not about the new one: it is deleted first,
+-- so the change of id is not refused by the foreign key, and the new stamp starts with nothing measured.
+CREATE TRIGGER stamp_near_forget_old_id
+BEFORE UPDATE OF id ON stamps
+WHEN NEW.id IS NOT OLD.id
+BEGIN
+  DELETE FROM stamp_near WHERE stamp_id = OLD.id;
+END;

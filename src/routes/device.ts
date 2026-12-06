@@ -103,6 +103,7 @@ export const deviceFragment: Handler = async (_req, ctx) => {
  * GET /link/:code
  * The page the other device lands on. Never changes state.
  * A fresh "link" code: "Use <name>'s account on this device?" and one button that carries a "link_ticket".
+ * The ticket is the same for every scan of that code, so one code links one device.
  * If this device already has another account, one sentence says it will be replaced on this device.
  * The same account already on this device: says so, with no button.
  * An old or broken code: says to show the code again. A removed person: no button.
@@ -125,7 +126,16 @@ export const linkLanding: Handler = async (_req, ctx, params) => {
     return respondHtml(layout({ title: DEVICE_TITLE, body, me }));
   }
 
-  const ticket = await signCode(ctx.env.CODE_SECRET, { kind: "link_ticket", eventId: "", personId: person.id, iat: now });
+  // The ticket carries the time of the code, not the time of the scan. So every scan of one code gives the same
+  // ticket, a ticket is good for one use, and one code therefore links one device: a second person who saw the
+  // same code gets nothing once the first has pressed the button. The button works until the code is
+  // TICKET_MAX_AGE_SECONDS old, which is never longer than a ticket may live.
+  const ticket = await signCode(ctx.env.CODE_SECRET, {
+    kind: "link_ticket",
+    eventId: "",
+    personId: person.id,
+    iat: claims.iat,
+  });
   // Someone may show this code in place of a stamp code, to a person in a hurry. So the page names the account,
   // says what this device loses, and the button that takes an account away is not the usual one.
   const button =
@@ -145,7 +155,7 @@ ${button}
  * stores its SHA-256 in person_keys, sets the cookie and redirects to /me. The first device keeps working.
  * A ticket is good for one use: its signature is written to spent_tickets in the same batch as the key,
  * so the same ticket posted again fails on the primary key and writes nothing.
- * A device that already holds this account gets no second key.
+ * A device that already holds this account gets no second key, and its ticket stays unused.
  */
 export const linkSubmit: Handler = async (req, ctx) => {
   const now = ctx.now();

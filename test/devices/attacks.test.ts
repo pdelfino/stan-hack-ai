@@ -1,6 +1,7 @@
 // What someone who wants another person's account would try.
 // A stamp code names a person and is shown to strangers at an event. It must never work as a link code.
 import { describe, expect, it } from "vitest";
+import { CODE_STEP_SECONDS } from "../../src/config";
 import { type CodeKind, signCode } from "../../src/lib/codes";
 import { newId } from "../../src/lib/ids";
 import { OLD_CODE_LINE, OLD_TICKET_LINE } from "../../src/routes/device";
@@ -200,7 +201,8 @@ describe("a code shown by one person, a ticket posted for another", () => {
     const people = await app.db.all("SELECT * FROM people ORDER BY id");
     let made = 0;
     for (const cookie of [undefined, ana.cookie, bob.cookie]) {
-      app.clock.now += 1;
+      // One code links one device: each device scans a code of its own.
+      app.clock.now += CODE_STEP_SECONDS;
       const ticket = await ticketFor(app, mallory.cookie, cookie);
       const res = await app.request("/link", { ...(cookie === undefined ? {} : { as: cookie }), form: { ticket } });
       expect(res.status).toBe(303);

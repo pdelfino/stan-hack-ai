@@ -1,7 +1,13 @@
 // The button: POST /link. The only step that writes. One key and one spent ticket, both or neither.
 import { describe, expect, it, vi } from "vitest";
-import { COOKIE_MAX_AGE_SECONDS, COOKIE_NAME, TICKET_MAX_AGE_SECONDS } from "../../src/config";
-import { signCode } from "../../src/lib/codes";
+import {
+  CODE_MAX_AGE_SECONDS,
+  CODE_STEP_SECONDS,
+  COOKIE_MAX_AGE_SECONDS,
+  COOKIE_NAME,
+  TICKET_MAX_AGE_SECONDS,
+} from "../../src/config";
+import { currentStep, signCode } from "../../src/lib/codes";
 import { newSecret, sha256Hex } from "../../src/lib/ids";
 import { OLD_TICKET_LINE, REMOVED_LINE } from "../../src/routes/device";
 import type { SqlValue } from "../../src/types";
@@ -123,19 +129,37 @@ describe("POST /link with a good ticket", () => {
   it("works at exactly the age limit of a ticket, and is refused one second later", async () => {
     const app = await makeApp();
     const ana = await app.addPerson({ name: "Ana" });
+    app.clock.now = currentStep(app.clock.now);
     const issued = app.clock.now;
     const atTheLimit = await ticketFor(app, ana.cookie);
-    app.clock.now = issued + 1;
-    const tooOld = await scannedTicket(app, await shownCode(app, ana.cookie));
+    app.clock.now = issued + CODE_STEP_SECONDS;
+    const tooOld = await ticketFor(app, ana.cookie);
+    expect(tooOld).not.toBe(atTheLimit);
 
     app.clock.now = issued + TICKET_MAX_AGE_SECONDS;
     expect((await app.request("/link", { form: { ticket: atTheLimit } })).status).toBe(303);
 
-    app.clock.now = issued + 1 + TICKET_MAX_AGE_SECONDS + 1;
+    app.clock.now = issued + CODE_STEP_SECONDS + TICKET_MAX_AGE_SECONDS + 1;
     const before = await everyRow(app);
     await expectRefused(await app.request("/link", { form: { ticket: tooOld } }), 400, OLD_TICKET_LINE);
     expect(await everyRow(app)).toEqual(before);
     expect(await keysOf(app)).toHaveLength(1);
+  });
+
+  it("counts the age of a ticket from its code: a late scan does not buy more time", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana" });
+    app.clock.now = currentStep(app.clock.now);
+    const issued = app.clock.now;
+    const code = await shownCode(app, ana.cookie);
+    // Scanned in the last second the code is good for.
+    app.clock.now = issued + CODE_MAX_AGE_SECONDS;
+    const ticket = await scannedTicket(app, code);
+
+    app.clock.now = issued + TICKET_MAX_AGE_SECONDS + 1;
+    const before = await everyRow(app);
+    await expectRefused(await app.request("/link", { form: { ticket } }), 400, OLD_TICKET_LINE);
+    expect(await everyRow(app)).toEqual(before);
   });
 });
 
@@ -216,20 +240,49 @@ describe("a link ticket is good for one use", () => {
     expect(await keysOf(app)).toHaveLength(1);
   });
 
-  it("two scans in the same second share one ticket and make one key, a scan one second later makes its own", async () => {
+  it("one code links one device: whoever else saw the same code gets nothing once it is used", async () => {
     const app = await makeApp();
     const ana = await app.addPerson({ name: "Ana" });
+    const mallory = await app.addPerson({ name: "Mallory" });
+    app.clock.now = currentStep(app.clock.now);
     const code = await shownCode(app, ana.cookie);
-    const one = await scannedTicket(app, code);
-    const two = await scannedTicket(app, code);
-    expect(two).toBe(one);
-    expect((await app.request("/link", { form: { ticket: one } })).status).toBe(303);
-    await expectRefused(await app.request("/link", { form: { ticket: two } }), 400, OLD_TICKET_LINE);
 
-    app.clock.now += 1;
-    const three = await scannedTicket(app, code);
-    expect(three).not.toBe(one);
-    expect((await app.request("/link", { form: { ticket: three } })).status).toBe(303);
+    // Ana's phone scans. Mallory, who saw the same code over her shoulder, scans a few seconds later.
+    const phone = await scannedTicket(app, code);
+    app.clock.now += 5;
+    const overTheShoulder = await scannedTicket(app, code, mallory.cookie);
+    expect((await app.request("/link", { form: { ticket: phone } })).status).toBe(303);
+
+    app.clock.now += 5;
+    await expectRefused(
+      await app.request("/link", { as: mallory.cookie, form: { ticket: overTheShoulder } }),
+      400,
+      OLD_TICKET_LINE,
+    );
+    // Scanning the used code again, from any device and at any second, gives no way in either.
+    for (const opts of [{}, { as: mallory.cookie }]) {
+      for (const _ of [1, 2, 3]) {
+        app.clock.now += 1;
+        const again = await scannedTicket(app, code, opts.as);
+        await expectRefused(await app.request("/link", { ...opts, form: { ticket: again } }), 400, OLD_TICKET_LINE);
+      }
+    }
+    expect(await keysOf(app)).toHaveLength(1);
+    expect(await spentOf(app)).toHaveLength(1);
+    expect((await personOf(app, mallory.cookie))?.id).toBe(mallory.person.id);
+  });
+
+  it("the next code links the next device", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana" });
+    app.clock.now = currentStep(app.clock.now);
+    const phone = await ticketFor(app, ana.cookie);
+    expect((await app.request("/link", { form: { ticket: phone } })).status).toBe(303);
+
+    app.clock.now += CODE_STEP_SECONDS;
+    const tablet = await ticketFor(app, ana.cookie);
+    expect(tablet).not.toBe(phone);
+    expect((await app.request("/link", { form: { ticket: tablet } })).status).toBe(303);
     expect(await keysOf(app)).toHaveLength(2);
     expect(await spentOf(app)).toHaveLength(2);
   });
@@ -254,8 +307,9 @@ describe("the write is one batch", () => {
     const app = await makeApp();
     const ana = await app.addPerson({ name: "Ana" });
     const first = await ticketFor(app, ana.cookie);
-    app.clock.now += 1;
+    app.clock.now += CODE_STEP_SECONDS;
     const second = await ticketFor(app, ana.cookie);
+    expect(second).not.toBe(first);
 
     // Both posts are handed the same 32 random bytes: the second key is the first one again, and its insert fails.
     const real = crypto.getRandomValues.bind(crypto);
@@ -398,10 +452,11 @@ describe("a removed person cannot be linked", () => {
     const ana = await app.addPerson({ name: "Ana" });
     const bob = await app.addPerson({ name: "Bob" });
     const phone = cookieFrom(await app.request("/link", { form: { ticket: await ticketFor(app, ana.cookie) } })) as string;
-    app.clock.now += 1;
+    app.clock.now += CODE_STEP_SECONDS;
     const ticket = await ticketFor(app, ana.cookie);
     await app.db.run("UPDATE people SET removed_at = ? WHERE id = ?", app.clock.now, ana.person.id);
     const before = await everyRow(app);
+    expect(before.spent_tickets?.join()).not.toContain(ticket.split(".")[4]);
 
     for (const opts of [{}, { as: bob.cookie }, { as: ana.cookie }, { as: phone }]) {
       await expectRefused(await app.request("/link", { ...opts, form: { ticket } }), 403, REMOVED_LINE);

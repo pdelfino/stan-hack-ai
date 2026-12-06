@@ -1,6 +1,6 @@
 // The other device: GET /link/:code, the page it lands on after the scan. It never changes state.
 import { describe, expect, it } from "vitest";
-import { CODE_MAX_AGE_SECONDS, TICKET_MAX_AGE_SECONDS } from "../../src/config";
+import { CODE_MAX_AGE_SECONDS, CODE_STEP_SECONDS, TICKET_MAX_AGE_SECONDS } from "../../src/config";
 import { type CodeKind, signCode, verifyCode } from "../../src/lib/codes";
 import { newId, newSecret } from "../../src/lib/ids";
 import { addKey } from "../../src/lib/session";
@@ -52,7 +52,9 @@ describe("GET /link/:code with a good code", () => {
       now: app.clock.now,
       maxAgeSeconds: TICKET_MAX_AGE_SECONDS,
     });
-    expect(ticket).toEqual({ ok: true, kind: "link_ticket", eventId: "", personId: ana.person.id, iat: app.clock.now });
+    // The ticket carries the time of the code, not the time of the scan 4 seconds later.
+    expect(ticket).toEqual({ ok: true, kind: "link_ticket", eventId: "", personId: ana.person.id, iat: issuedAt(code) });
+    expect(issuedAt(code)).toBe(app.clock.now - 4);
     // A device with no account loses nothing: no sentence about another account.
     expect(html).not.toContain('class="notice"');
   });
@@ -111,16 +113,22 @@ describe("GET /link/:code with a good code", () => {
     expect(html).not.toContain("Ana");
   });
 
-  it("gives a new ticket each second, and the same ticket within one second", async () => {
+  it("gives every scan of one code the same ticket, whoever scans and whenever, and the next code another one", async () => {
     const app = await makeApp();
     const ana = await app.addPerson({ name: "Ana" });
+    const bob = await app.addPerson({ name: "Bob" });
     const code = await shownCode(app, ana.cookie);
     const first = ticketFrom(await (await app.request(`/link/${code}`)).text());
-    const again = ticketFrom(await (await app.request(`/link/${code}`)).text());
-    app.clock.now += 1;
+    app.clock.now += 9;
     const later = ticketFrom(await (await app.request(`/link/${code}`)).text());
-    expect(again).toBe(first);
-    expect(later).not.toBe(first);
+    const elsewhere = ticketFrom(await (await app.request(`/link/${code}`, { as: bob.cookie })).text());
+    expect(later).toBe(first);
+    expect(elsewhere).toBe(first);
+
+    app.clock.now = issuedAt(code) + CODE_STEP_SECONDS;
+    const nextCode = await shownCode(app, ana.cookie);
+    expect(nextCode).not.toBe(code);
+    expect(ticketFrom(await (await app.request(`/link/${nextCode}`)).text())).not.toBe(first);
   });
 });
 

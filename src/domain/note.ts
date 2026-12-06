@@ -64,7 +64,7 @@ const LOOKALIKES: Record<string, string> = {
   "Ј": "j", "Һ": "h", "Ԁ": "d",
   // Greek, small
   "α": "a", "ε": "e", "ο": "o", "ρ": "p", "ν": "v", "ι": "i", "κ": "k",
-  "τ": "t", "υ": "u",
+  "τ": "t", "υ": "u", "η": "n",
   // Greek, capital
   "Α": "a", "Β": "b", "Ε": "e", "Ζ": "z", "Η": "h", "Ι": "i", "Κ": "k",
   "Μ": "m", "Ν": "n", "Ο": "o", "Ρ": "p", "Τ": "t", "Υ": "y", "Χ": "x",
@@ -100,8 +100,11 @@ function skeleton(text: string): string {
 
 /**
  * The claim the product never makes found in a text, as a person would read it ("verified"), or null.
- * Reads the skeleton, so invisible characters, accents, punctuation inside a word and lookalike letters
- * do not hide a claim.
+ * Reads the skeleton, so invisible characters, accents, punctuation inside a word and the lookalike letters in
+ * LOOKALIKES (Latin, Cyrillic, Greek) do not hide a claim. It runs on the supporter's own sentence too, where other
+ * scripts are allowed, so it does not refuse them; it does not try to cover every script: a claim spelled with
+ * letters outside the table (Cherokee, Armenian...) is not found here. filterNote closes that class for the model's
+ * draft by allowing only Latin letters.
  */
 export function findForbiddenClaim(text: string): string | null {
   const match = skeleton(text).match(FORBIDDEN);
@@ -117,28 +120,29 @@ function hasStrayCharacter(text: string): boolean {
   return false;
 }
 
-/** A Latin letter that does not reduce to a to z (é and ç do; dotless i, script g and small capitals do not). */
-function isOddLatin(c: string): boolean {
-  return /\p{Script=Latin}/u.test(c) && /\p{L}/u.test(c) && !/^[a-zA-Z]+$/.test(c.normalize("NFKD").replace(/\p{M}/gu, ""));
+/**
+ * A letter the model's draft may not use: any letter outside the Latin script, and any Latin letter that does not
+ * reduce to a to z once accents are off (é and ç pass; dotless i, script g and small capitals do not).
+ */
+function isDisallowedLetter(c: string): boolean {
+  if (!/\p{L}/u.test(c)) return false;
+  if (!/\p{Script=Latin}/u.test(c)) return true;
+  return !/^[a-zA-Z]+$/.test(c.normalize("NFKD").replace(/\p{M}/gu, ""));
 }
 
-/** True when a word holds an odd Latin letter, unless the word is exactly a word of a name, the event or the city. */
-function hasOddLatin(text: string, facts: NoteFacts): boolean {
+/**
+ * True when a word holds a disallowed letter, unless the word is exactly a word of a name, the event or the city.
+ * This also covers a word that mixes Latin with another script, and a note written wholly in another alphabet
+ * (it falls back to the template).
+ */
+function hasDisallowedLetter(text: string, facts: NoteFacts): boolean {
   const own = new Set(
     normalizeDraft([facts.authorName, facts.subjectName, facts.eventTitle, facts.city].join(" ")).match(/[\p{L}\p{M}]+/gu) ??
       [],
   );
   for (const word of text.match(/[\p{L}\p{M}]+/gu) ?? []) {
     if (own.has(word)) continue;
-    if ([...word].some(isOddLatin)) return true;
-  }
-  return false;
-}
-
-/** True when one word mixes Latin letters with letters of another script ("vеrified" with a Cyrillic e). */
-function mixesScripts(text: string): boolean {
-  for (const word of text.match(/[\p{L}\p{M}]+/gu) ?? []) {
-    if (/\p{Script=Latin}/u.test(word) && /(?![\p{Script=Latin}])\p{L}/u.test(word)) return true;
+    if ([...word].some(isDisallowedLetter)) return true;
   }
   return false;
 }
@@ -215,10 +219,11 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
  * sentence on any of these rules:
  *   1. An allow-list of characters: letters, marks, digits, white space and ALLOWED_PUNCTUATION. Every other
  *      symbol (braille blanks, odd spaces, arrows, emoji left over) drops the sentence.
- *   2. An allow-list of Latin letters: a Latin letter must reduce to a to z once accents are off. Dotless i, script g,
- *      small capitals and the like drop the sentence, unless the word is exactly a word of a name, the event or the city.
- *   3. A word that mixes Latin with another script (a Cyrillic e inside an English word).
- *   Then the claim check reads a skeleton (marks off, Cyrillic, Greek and Latin lookalikes mapped to a to z, all else
+ *   2. An allow-list of letters: the draft may only use the Latin alphabet, and a Latin letter must reduce to a to z
+ *      once accents are off (José and Zoë pass). A letter of any other script (Cyrillic, Greek, Cherokee, Armenian...),
+ *      dotless i, script g, small capitals and the like drop the sentence, unless the word is exactly a word of
+ *      authorName, subjectName, eventTitle or city. A note in another alphabet therefore falls back to the template.
+ *   Then the claim check reads a skeleton (marks off, Latin, Cyrillic and Greek lookalikes mapped to a to z, all else
  *   deleted) and drops a sentence with a forbidden stem anywhere inside a word.
  * Knowingly not caught: letters spaced out with ordinary spaces ("v e r i f i e d"), digit swaps ("ver1fied"),
  * misspellings ("verfied"), and claims made with other words, since the list of stems is short. That is acceptable:
@@ -240,7 +245,7 @@ export function filterNote(draft: string, facts: NoteFacts): string {
   for (const raw of splitSentences(cleaned)) {
     const sentence = raw.replace(/\s+([.!?,;:])/g, "$1").trim();
     if (words(sentence).length === 0) continue;
-    if (hasStrayCharacter(sentence) || hasOddLatin(sentence, facts) || mixesScripts(sentence)) continue;
+    if (hasStrayCharacter(sentence) || hasDisallowedLetter(sentence, facts)) continue;
     if (findForbiddenClaim(sentence)) continue;
     const anchored = [...contentWords(sentence)].some((w) => anchors.has(w));
     if (anchored || onlyRestatesFacts(sentence, facts)) kept.push(sentence);

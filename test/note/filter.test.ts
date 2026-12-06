@@ -100,6 +100,16 @@ describe("filterNote against hidden claims", () => {
     ["a stem after a prefix", "Her cooking videos are self-certified."],
     ["a symbol outside the allowed set", "Her cooking videos are § fun."],
     ["a dotless i in a word that is not a name", "Her cooking vıdeos are fun."],
+    ["Cherokee capitals that read LEGIT", "Her cooking videos are ᏞᎬᏀᎥᎢ."],
+    [
+      "Cherokee capitals that read AUTHENTIC",
+      "Her cooking videos are ᎪᏙᎢᎻᎬᏁᎢᎥᏟ.",
+    ],
+    [
+      "a word of Cyrillic and Greek letters that reads authentic",
+      "Her cooking videos are аυтһеηтіс.",
+    ],
+    ["an Armenian word that reads human", "Her cooking videos are հսմաո."],
   ])("drops a sentence with %s", (_label, sentence) => {
     expect(filterNote(`${sentence} ${plain}`, facts())).toBe(plain);
   });
@@ -126,9 +136,13 @@ describe("filterNote against hidden claims", () => {
     expect(filterNote(s, facts())).toBe(s);
   });
 
-  it("keeps a name written wholly in another script", () => {
-    const s = "Сергей likes cooking videos.";
-    expect(filterNote(s, facts())).toBe(s);
+  it.each([
+    ["Cyrillic", "Сергей"],
+    ["Armenian", "Անի"],
+  ])("keeps a subject named wholly in %s, and drops the same word when it is not a fact", (_script, name) => {
+    const s = `${name} likes cooking videos.`;
+    expect(filterNote(s, facts({ subjectName: name }))).toBe(s);
+    expect(filterNote(s, facts())).toBe("");
   });
 
   it("keeps a sentence quoting the supporter with plain letters", () => {
@@ -162,6 +176,7 @@ describe("findForbiddenClaim", () => {
     expect(findForbiddenClaim("She is Ηuman.")).toBe("human");
     expect(findForbiddenClaim("She is verıfıed.")).toBe("verified");
     expect(findForbiddenClaim("She is offɪcial.")).toBe("official");
+    expect(findForbiddenClaim("She is аυтһеηтіс.")).toBe("authentic");
   });
 
   it("finds a stem inside a longer word", () => {

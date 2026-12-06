@@ -1,12 +1,12 @@
 // Slice: events.
 // The door: how a phone gets into an event.
 import { ALLOWED_LINK_HOSTS, CODE_MAX_AGE_SECONDS, NAME_MAX, TICKET_MAX_AGE_SECONDS } from "../config";
-import { getAnyCheckin, LINK_RULE, listMetHere, listPendingHere, recordCheckin } from "../domain/events";
+import { getAnyCheckin, LINK_RULE, listMetHere, listPendingHere, spendTicketAndCheckIn } from "../domain/events";
 import { getEvent, isEventOpen } from "../domain/read";
 import { signCode, verifyCode } from "../lib/codes";
 import { errorPage, readForm, redirect, respondHtml } from "../lib/http";
-import { newId } from "../lib/ids";
-import { createPerson } from "../lib/session";
+import { newId, newSecret, newSlug, sha256Hex } from "../lib/ids";
+import { sessionCookie } from "../lib/session";
 import { cleanLink, cleanName } from "../lib/validate";
 import type { Ctx, EventRow, Handler } from "../types";
 import { h, type SafeHtml } from "../ui/html";
@@ -22,7 +22,9 @@ export const STALE_PAGE_LINE = "This page is too old. Scan the code at the door 
 /**
  * The door cookie ties a check-in ticket to the browser that scanned the code.
  * A good scan sets a random nonce in it and signs the same nonce into the ticket (as its person part).
- * POST /c accepts the ticket only with that cookie, and clears it after a check-in: one scan, at most one check-in.
+ * POST /c accepts the ticket only with that cookie. The server keeps the rule: the nonce is written to
+ * spent_tickets in the same batch as the check-in, so a ticket is good for one use, whatever the browser keeps.
+ * The cookie is cleared after a check-in so an honest browser does not hold a spent nonce.
  */
 export const DOOR_COOKIE = "thomas_door";
 const NONCE_SHAPE = /^[a-z2-7]{12}$/;
@@ -125,7 +127,9 @@ export const checkinLanding: Handler = async (_req, ctx, params) => {
  * Records the check-in once: a second time changes nothing, and a check-in the host removed stays removed.
  * Redirects to /e/:event (with the cookie for a new person).
  * The ticket counts only from the browser that scanned: the door cookie must hold the nonce signed into it.
- * After a check-in the door cookie is cleared.
+ * A ticket is good for one use: its nonce goes to spent_tickets in the same batch as the new person and the
+ * check-in, so the same ticket posted again fails on the primary key, writes nothing and answers 400.
+ * The same batch deletes spent nonces older than TICKET_MAX_AGE_SECONDS. After a check-in the door cookie is cleared.
  */
 export const checkinSubmit: Handler = async (req, ctx) => {
   const now = ctx.now();
@@ -144,8 +148,10 @@ export const checkinSubmit: Handler = async (req, ctx) => {
   const refused = await personRefusal(ctx, event.id);
   if (refused !== null) return refused;
 
+  const nonce = claims.personId;
   if (ctx.me !== null) {
-    await recordCheckin(ctx.db, event.id, ctx.me.id, now);
+    const spent = await spendTicketAndCheckIn(ctx.db, { nonce, eventId: event.id, personId: ctx.me.id }, now);
+    if (spent !== "ok") return clearDoor(errorPage(400, STALE_PAGE_LINE), ctx);
     return clearDoor(redirect(`/e/${event.id}`), ctx);
   }
 
@@ -163,10 +169,22 @@ export const checkinSubmit: Handler = async (req, ctx) => {
       });
     }
   }
-  const { person, setCookie } = await createPerson(ctx, { name, publicUrl: link });
-  await recordCheckin(ctx.db, event.id, person.id, now);
-  return clearDoor(redirect(`/e/${event.id}`, setCookie), ctx);
+  // The new person is written in the same batch as the spent nonce and the check-in, so a spent ticket
+  // makes no account. The row is the one createPerson (src/lib/session.ts) writes.
+  const secret = newSecret();
+  const keyHash = await sha256Hex(secret);
+  for (let attempt = 1; attempt <= SLUG_ATTEMPTS; attempt++) {
+    const id = newId();
+    const newPerson = { id, keyHash, slug: newSlug(name), name, publicUrl: link };
+    const spent = await spendTicketAndCheckIn(ctx.db, { nonce, eventId: event.id, personId: id, newPerson }, now);
+    if (spent === "ok") return clearDoor(redirect(`/e/${event.id}`, sessionCookie(secret, ctx.origin)), ctx);
+    if (spent === "spent") return clearDoor(errorPage(400, STALE_PAGE_LINE), ctx);
+  }
+  throw new Error("checkinSubmit: no free slug");
 };
+
+/** A slug is random; a taken one is tried again this many times in all, as createPerson does. */
+const SLUG_ATTEMPTS = 5;
 
 /** Clears the door cookie on a response: the ticket it backed is spent. */
 function clearDoor(res: Response, ctx: Ctx): Response {

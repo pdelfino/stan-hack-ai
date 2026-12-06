@@ -327,15 +327,19 @@ describe("the door cookie: one scan, one browser, one check-in", () => {
     expect(await checkinRow(app, event.id, bob.person.id)).toBeNull();
   });
 
-  it("is cleared after a check-in, so the same ticket sent again is refused", async () => {
+  /** The line of a response that clears the door cookie, if there is one. */
+  function clearedDoor(res: Response): string | undefined {
+    return res.headers.getSetCookie().find((line) => line.startsWith(`${DOOR_COOKIE}=;`));
+  }
+
+  it("is cleared after a check-in of a new person, and the same ticket sent again is refused", async () => {
     const app = await makeApp();
     const { code } = await hostWithEvent(app);
     const phone = browser(app);
     const ticket = await phone.scan(code);
     const res = await phone.post("/c", { ticket, name: "Ana" });
     expect(res.status).toBe(303);
-    const cleared = res.headers.getSetCookie().find((line) => line.startsWith(`${DOOR_COOKIE}=;`));
-    expect(cleared).toBeDefined();
+    const cleared = clearedDoor(res);
     expect(cleared).toContain("Max-Age=0");
     expect(cleared).toContain("Path=/c");
     expect(phone.jar.has(DOOR_COOKIE)).toBe(false);
@@ -343,6 +347,110 @@ describe("the door cookie: one scan, one browser, one check-in", () => {
     const again = await phone.post("/c", { ticket, name: "Ana two" });
     expect(again.status).toBe(400);
     expect(await rowCounts(app)).toEqual(before);
+  });
+
+  it("is cleared after a check-in of a person with an account too", async () => {
+    const app = await makeApp();
+    const { code } = await hostWithEvent(app);
+    const ana = await app.addPerson();
+    const phone = browser(app, ana.cookie);
+    const res = await phone.post("/c", { ticket: await phone.scan(code) });
+    expect(res.status).toBe(303);
+    const cleared = clearedDoor(res);
+    expect(cleared).toContain("Max-Age=0");
+    expect(cleared).toContain("Path=/c");
+    expect(phone.jar.has(DOOR_COOKIE)).toBe(false);
+  });
+});
+
+describe("a ticket is good for one use, kept by the server", () => {
+  /** Posts the same ticket with the same door cookie, the way a script would: it never drops the cookie. */
+  async function replay(app: Awaited<ReturnType<typeof makeApp>>, code: string, session?: string) {
+    const scan = await app.request(`/c/${code}`, { as: session });
+    const nonce = (scan.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
+    const ticket = ticketFrom(await scan.text());
+    const cookie = session === undefined ? nonce : `${nonce}; thomas_key=${session}`;
+    return {
+      nonce: nonce.split("=")[1] ?? "",
+      post: (name: string) => app.request("/c", { form: { ticket, name }, headers: { cookie } }),
+    };
+  }
+
+  it("makes one person and one check-in from three posts of the same ticket and cookie", async () => {
+    const app = await makeApp();
+    const { event, code } = await hostWithEvent(app);
+    const script = await replay(app, code);
+    const start = await rowCounts(app);
+    expect((await script.post("Ana")).status).toBe(303);
+    const after = await rowCounts(app);
+    expect(after.people).toBe(start.people + 1);
+    expect(after.checkins).toBe(start.checkins + 1);
+    for (const name of ["Bob", "Cy"]) {
+      const res = await script.post(name);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(esc(STALE_PAGE_LINE));
+      expect(await rowCounts(app)).toEqual(after);
+    }
+    const people = await app.db.all<{ name: string }>("SELECT name FROM people WHERE name IN ('Ana', 'Bob', 'Cy')");
+    expect(people).toEqual([{ name: "Ana" }]);
+    expect((await app.db.all("SELECT * FROM checkins WHERE event_id = ?", event.id)).length).toBe(2);
+  });
+
+  it("makes one check-in from three posts by a person with an account, and writes nothing after the first", async () => {
+    const app = await makeApp();
+    const { event, code } = await hostWithEvent(app);
+    const ana = await app.addPerson();
+    const script = await replay(app, code, ana.cookie);
+    expect((await script.post("")).status).toBe(303);
+    expect(await checkinRow(app, event.id, ana.person.id)).not.toBeNull();
+    const after = await rowCounts(app);
+    for (let i = 0; i < 2; i++) {
+      const res = await script.post("");
+      expect(res.status).toBe(400);
+      expect(await rowCounts(app)).toEqual(after);
+    }
+  });
+
+  it("keeps the nonce in spent_tickets after a check-in", async () => {
+    const app = await makeApp();
+    const { code } = await hostWithEvent(app);
+    const script = await replay(app, code);
+    await script.post("Ana");
+    const row = await app.db.first<{ spent_at: number }>("SELECT spent_at FROM spent_tickets WHERE nonce = ?", script.nonce);
+    expect(row).toEqual({ spent_at: app.clock.now });
+  });
+
+  it(`deletes a row older than ${TICKET_MAX_AGE_SECONDS} seconds at the next check-in, and keeps a younger one`, async () => {
+    const app = await makeApp();
+    const { code } = await hostWithEvent(app);
+    await app.db.run("INSERT INTO spent_tickets (nonce, spent_at) VALUES ('oldoldoldold', ?)", app.clock.now - TICKET_MAX_AGE_SECONDS - 1);
+    await app.db.run("INSERT INTO spent_tickets (nonce, spent_at) VALUES ('youngyoungyo', ?)", app.clock.now - TICKET_MAX_AGE_SECONDS);
+    const script = await replay(app, code);
+    expect((await script.post("Ana")).status).toBe(303);
+    const nonces = (await app.db.all<{ nonce: string }>("SELECT nonce FROM spent_tickets ORDER BY nonce")).map((r) => r.nonce);
+    expect(nonces).toEqual([script.nonce, "youngyoungyo"].sort());
+  });
+
+  it("writes no row to spent_tickets for a refused post", async () => {
+    const app = await makeApp();
+    const { code } = await hostWithEvent(app);
+    const phone = browser(app);
+    const ticket = await phone.scan(code);
+    await app.request("/c", { form: { ticket: "c.1.abc.-.AAAAAAAAAAAAAAAAAAAAAA", name: "Eve" } });
+    await app.request("/c", { form: { ticket, name: "Eve" } });
+    await app.request("/c", { form: { ticket, name: "Eve" }, headers: { cookie: `${DOOR_COOKIE}=aaaaaaaaaaaa` } });
+    await phone.post("/c", { ticket, name: "   " });
+    expect((await rowCounts(app)).spent_tickets).toBe(0);
+  });
+
+  it("lets only one of two posts of the same ticket sent together through", async () => {
+    const app = await makeApp();
+    const { code } = await hostWithEvent(app);
+    const script = await replay(app, code);
+    const start = await rowCounts(app);
+    const answers = await Promise.all([script.post("Ana"), script.post("Bob")]);
+    expect(answers.map((res) => res.status).sort()).toEqual([303, 400]);
+    expect((await rowCounts(app)).people).toBe(start.people + 1);
   });
 
   it("makes the first ticket useless after a second scan in the same browser", async () => {

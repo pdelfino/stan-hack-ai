@@ -5,7 +5,7 @@ import { TEST_ORIGIN, type TestApp } from "../helpers/app";
 /** The number of rows of every table: a snapshot to prove a request wrote nothing. */
 export async function rowCounts(app: TestApp): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
-  for (const table of ["people", "events", "checkins", "stamps", "referrals", "visits", "flags", "person_keys"]) {
+  for (const table of ["people", "events", "checkins", "stamps", "referrals", "visits", "flags", "person_keys", "spent_tickets"]) {
     const row = await app.db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
     out[table] = row?.n ?? 0;
   }

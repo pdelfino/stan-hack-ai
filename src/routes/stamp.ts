@@ -353,8 +353,12 @@ export const scanLanding: Handler = async (_req, ctx, params) => {
  * A pending stamp between the same two people at this event that is still alive is reused, not duplicated.
  * Redirects to /stamps/:stamp. A broken rule gives a page that names the rule in one sentence.
  * A ticket works once: its signature is written to spent_tickets in the same batch that starts the stamp, so
- * the same ticket sent again writes nothing and answers 400, also after "This is not who I met" deleted the stamp.
- * To carry on with a pending stamp, a person scans again: every scan gives a new ticket.
+ * the same ticket sent again starts nothing and writes nothing. What it answers depends on the stamp of the two:
+ *   - still pending (a second tap on the button): 303 to /stamps/:stamp, the same place the first tap went;
+ *   - no pending stamp ("This is not who I met" deleted it): 400, "This page is too old. Scan the code again."
+ * Only the account the ticket was made for gets either answer, and every other rule is named first, as before
+ * (a closed event, a removed person, a pair whose stamp is complete).
+ * To carry on with a pending stamp after that, a person scans again: every scan gives a new ticket.
  */
 export const startStamp: Handler = async (req, ctx) => {
   const now = ctx.now();
@@ -370,8 +374,15 @@ export const startStamp: Handler = async (req, ctx) => {
     { eventId: ticket.eventId, showerId: ticket.showerId, scannerId: me.id, now },
     ticket.nonce,
   );
-  if (!result.ok) return refusalFor(ctx, result.refusal, ticket.eventId);
-  return redirect(`/stamps/${result.stamp.id}`);
+  if (result.ok) return redirect(`/stamps/${result.stamp.id}`);
+  if (result.refusal.rule === "ticket_spent") {
+    // A second tap on the button sends the same ticket again. It started nothing and nothing was written.
+    // While the stamp of these two is still pending, the person belongs on its page: where the first tap went.
+    // The row is read now, after the refusal: the first tap may have written it a moment ago.
+    const pending = await stamps.getPendingStampOfPair(ctx.db, ticket.eventId, ticket.showerId, me.id, now);
+    if (pending !== null) return redirect(`/stamps/${pending.id}`);
+  }
+  return refusalFor(ctx, result.refusal, ticket.eventId);
 };
 
 /**

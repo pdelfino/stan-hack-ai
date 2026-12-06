@@ -292,6 +292,21 @@ export function getStampOfPair(db: Db, eventId: string, personId: string, otherI
   return db.first<Stamp>(`SELECT ${STAMP_COLUMNS} FROM stamps WHERE pair_key = ?`, pairKey(eventId, personId, otherId));
 }
 
+/**
+ * The pending stamp these two people have at this event, whoever showed the code, or null.
+ * A void stamp and a complete one are not pending. One query.
+ */
+export async function getPendingStampOfPair(
+  db: Db,
+  eventId: string,
+  personId: string,
+  otherId: string,
+  now: number,
+): Promise<Stamp | null> {
+  const stamp = await getStampOfPair(db, eventId, personId, otherId);
+  return stamp !== null && stampState(stamp, now) === "pending" ? stamp : null;
+}
+
 /** A pending stamp on the code page of the person who showed the code, with the person who scanned it. */
 export interface ShownStamp {
   stamp: Stamp;

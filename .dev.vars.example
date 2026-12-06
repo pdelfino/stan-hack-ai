@@ -1,0 +1,2 @@
+# Copy to .dev.vars for `make dev`. Local values only: the real secrets live on the worker.
+CODE_SECRET=local-development-only

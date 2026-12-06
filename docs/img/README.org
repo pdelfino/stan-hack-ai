@@ -1,0 +1,3 @@
+#+TITLE: docs/img · pictures the documents use
+
+| =caravaggio-incredulity-of-saint-thomas.jpg= | Caravaggio, /The Incredulity of Saint Thomas/, about 1601 to 1602, Sanssouci Picture Gallery, Potsdam. Public domain. From Wikimedia Commons, =File:The_Incredulity_of_Saint_Thomas-Caravaggio_(1601-2).jpg=, scaled to 1280 px wide. Shown at the top of the repo's =README.org=. |

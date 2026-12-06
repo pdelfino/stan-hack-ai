@@ -1,2 +1,10 @@
 CLAUDE.local.md
 .env*
+.dev.vars
+!.dev.vars.example
+node_modules/
+.wrangler/
+dist/
+*.log
+.DS_Store
+.claude/

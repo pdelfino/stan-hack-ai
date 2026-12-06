@@ -25,6 +25,10 @@ When a page does not load, the app says so and offers "Try again". It loads agai
 - It installs from Xcode only. It is not in the App Store.
 - Not tested between two phones yet. Until someone does, the measurement is built but not seen working.
 
+* The prototype
+
+=Prototype/= is a separate small app, named "Prototype" on the phone (scheme =ThomasPrototype=), that shows the stamp on two phones: one phone shows four characters and a QR code, the other scans it, both people read the characters aloud and press "The code matches". It is plain SwiftUI with no web view and no network, and it is not part of Thomas. Nothing is saved, and the distance on the stamp is simulated: a band on every screen says so. It exists because the real app crashes on touch on iOS 27.2.1, and the cause is not found yet.
+
 * Build
 
 You need Xcode and xcodegen (=brew install xcodegen=). The Xcode project is made from =project.yml= and is not kept in the repository.

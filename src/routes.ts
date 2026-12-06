@@ -62,6 +62,7 @@ export const routes: readonly Route[] = [
   ["GET", "/r/:slug/go", referral.offerClick],
 
   // slice: links (the link back and the link for people I met)
+  ["GET", "/me/site", links.sitePage],
   ["POST", "/me/check-link", links.checkLinkBack],
   ["POST", "/me/met-link", links.setMetLink],
 

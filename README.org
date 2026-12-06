@@ -97,7 +97,7 @@ One Cloudflare Worker in TypeScript, with a D1 database (SQLite). One runtime de
 | The note to forward | Drafted by a model through OpenRouter and checked by code. A fixed sentence replaces it when the model fails, when its answer was cut, or when the draft says less than that sentence |
 | The detector | Pure functions, no model. =make eval= fails the build under its bar |
 | The iPhone app | SwiftUI around a web view, Apple's frameworks only. It uses the web view's sign-in and puts no script into the pages |
-| Tests | 1,232 tests in Node against an in-memory SQLite, through the app's real entry point. 86 more for the rules of the iPhone app |
+| Tests | 1,429 tests in Node against an in-memory SQLite, through the app's real entry point. 86 more for the rules of the iPhone app |
 
 #+begin_src sh
 npm ci

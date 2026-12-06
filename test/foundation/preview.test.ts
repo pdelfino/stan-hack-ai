@@ -86,7 +86,7 @@ describe("the preview of a link, in layout", () => {
   it("keeps the footer as it was: the one sentence and the link to /about", () => {
     for (const origin of [undefined, TEST_ORIGIN]) {
       expect(layout({ title: "x", body: h``, origin }).value).toContain(
-        `<footer class="foot"><div class="foot-in"><p>${APP_NAME} says one thing about a person: ${CLAIM}. <a href="/about">What that says, and what it does not</a></p></div></footer>`,
+        `<footer class="foot"><div class="foot-in"><p>${APP_NAME} says one thing about a person: ${CLAIM}. <a href="/about">What that says, and what it does not</a> · <a href="https://github.com/pdelfino/stan-hack-ai">Source code</a></p></div></footer>`,
       );
     }
   });

@@ -61,6 +61,8 @@ describe("cleanName", () => {
     ["U+1BCA0, a shorthand format character", "\u{1BCA0}"],
     ["U+180B, a Mongolian variation selector", "\u{180B}"],
     ["U+17B4, a Khmer inherent vowel", "\u{17B4}"],
+    ["U+1D159, the musical null notehead", "\u{1D159}"],
+    ["U+16FE4, the Khitan small script filler", "\u{16FE4}"],
   ] as const;
 
   it("refuses a name of the Hangul filler and the combining grapheme joiner, in either order", () => {

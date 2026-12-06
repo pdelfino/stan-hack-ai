@@ -21,6 +21,7 @@
 //                                           type "url" shows the phone's link keyboard and still accepts "instagram.com/ana".
 //   hidden(name, value)                     A hidden input, for a ticket inside formPost.
 //   qrBlock(qr, caption)                    A QR code (qrSvg from src/ui/qr.ts) on a white card, with one line under it.
+//   countdownLine(now)                      Under a code that changes: "New code in N s", counted down each second by the script.
 //   roomMap(nodes, edges)                   The map of a room as SVG: one dot per person, one line per pair. A root is drawn in red.
 //                                           With one root, in the middle, a line between two others curves round it.
 //   formatDate(seconds), formatTime(seconds)    "6 December 2026" and "19:42", Toronto time. Plain strings: put them in h.
@@ -54,6 +55,8 @@
 //   return respondHtml(layout({ title: event.title, body, me: ctx.me }));
 
 import { APP_NAME, BADGE_NAME, CLAIM } from "../brand";
+import { CODE_STEP_SECONDS } from "../config";
+import { currentStep } from "../lib/codes";
 import type { Person } from "../types";
 import { APP_CSS_PATH, APP_JS_PATH } from "./assets";
 import { h, raw, type SafeHtml } from "./html";
@@ -174,7 +177,7 @@ ${linkPreview(tabTitle, opts.origin)}<link rel="icon" href="${TAB_ICON}">
 <body${opts.wide ? raw(' class="wide"') : null}>
 <header class="top"><div class="top-in"><a class="brand" href="/">${brandMark()}${APP_NAME}</a>${nav}</div></header>
 <main class="page">${opts.body}</main>
-<footer class="foot"><div class="foot-in"><p>${ONE_CLAIM} <a href="/about">What that says, and what it does not</a></p></div></footer>
+<footer class="foot"><div class="foot-in"><p>${ONE_CLAIM} <a href="/about">What that says, and what it does not</a> · <a href="https://github.com/pdelfino/stan-hack-ai">Source code</a></p></div></footer>
 </body>
 </html>
 `;
@@ -251,6 +254,15 @@ export function field(label: string, name: string, opts: FieldOptions = {}): Saf
   return h`<label class="field"><span class="field-label">${label}</span>${control}${
     opts.hint ? h`<span class="hint">${opts.hint}</span>` : null
   }</label>`;
+}
+
+/**
+ * The line under a code that changes: "New code in 12 s", the seconds from now (ctx.now()) to the next step
+ * boundary, when currentStep gives a new issue time. The script counts it down each second (data-countdown).
+ */
+export function countdownLine(now: number): SafeHtml {
+  const left = currentStep(now) + CODE_STEP_SECONDS - now;
+  return h`<p class="small muted" data-countdown="${left}">New code in ${left} s</p>`;
 }
 
 /** A QR code with one line under it. The QR is as wide as the column on a phone and large on the host's screen. */

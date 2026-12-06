@@ -59,7 +59,58 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Thomas.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Thomas
         BUNDLE_LOADER: $(TEST_HOST)
+  # A prototype of the stamp on two phones, as a second app with its own icon. It has no web view and no
+  # network: everything it shows is made up, and every screen says so. It is not part of Thomas.
+  ThomasPrototype:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Prototype
+        optional: true
+      - path: Thomas/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.thomasmet.prototype
+        PRODUCT_NAME: ThomasPrototype
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Prototype
+        INFOPLIST_KEY_NSCameraUsageDescription: To scan the code on the other phone. No picture is kept.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+  # Taps the real app in the simulator, to find the touch that crashes it on iOS 27.2.1.
+  ThomasUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ThomasUITests
+        optional: true
+    dependencies:
+      - target: Thomas
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.thomasmet.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Thomas
 schemes:
+  ThomasPrototype:
+    shared: true
+    build:
+      targets:
+        ThomasPrototype: all
+  ThomasUITests:
+    shared: true
+    build:
+      targets:
+        Thomas: all
+        ThomasUITests: [test]
+    test:
+      targets:
+        - ThomasUITests
+      gatherCoverageData: false
   Thomas:
     shared: true
     build:

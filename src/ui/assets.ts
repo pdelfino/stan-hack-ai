@@ -291,6 +291,7 @@ export const APP_JS: string = `
           el.innerHTML = text;
           last = text;
           scan(el);
+          markCountdowns(el);
         })
         .catch(function () {})
         .then(function () { clearTimeout(giveUp); busy = false; });
@@ -315,6 +316,35 @@ export const APP_JS: string = `
   document.addEventListener("visibilitychange", wake);
   window.addEventListener("pageshow", function (event) { if (event.persisted) wake(); });
   scan(document);
+
+  // Under a code that changes: "New code in N s", counted down each second from the number the server wrote
+  // in data-countdown. Each new fragment brings a new line, so the count starts again from the server's number.
+  function markCountdowns(root) {
+    var found = root.querySelectorAll("[data-countdown]");
+    for (var i = 0; i < found.length; i++) {
+      if (typeof found[i].thomasCountdownAt !== "number") found[i].thomasCountdownAt = Date.now();
+    }
+    return found;
+  }
+
+  function countdown() {
+    var found = markCountdowns(document);
+    var now = Date.now();
+    for (var i = 0; i < found.length; i++) {
+      var el = found[i];
+      var from = parseInt(el.getAttribute("data-countdown"), 10);
+      if (!(from >= 0)) continue;
+      var elapsed = Math.floor((now - el.thomasCountdownAt) / 1000);
+      // A clock set back counts as no time gone.
+      if (!(elapsed >= 0)) elapsed = 0;
+      var text = "New code in " + Math.max(0, from - elapsed) + " s";
+      if (el.textContent !== text) el.textContent = text;
+    }
+    setTimeout(countdown, 1000);
+  }
+
+  markCountdowns(document);
+  setTimeout(countdown, 1000);
 
   // A second tap on the same POST form before the page changes would send it twice: the door's ticket
   // is spent by the first, the second is refused, and the browser shows the refusal and drops the cookie

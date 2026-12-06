@@ -44,7 +44,7 @@ struct ContentView: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
             ZStack {
-                WebViewContainer(webView: web.webView)
+                WebViewContainer(web: web)
                 if web.loadFailed {
                     VStack(spacing: 12) {
                         Text(Words.pageDidNotLoad)

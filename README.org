@@ -13,7 +13,7 @@ Built at HackAI Toronto, hosted by Stan, on 2026-DECEMBER-05 and 06, by Pedro De
 
 [[file:docs/screens/host-screen.png]]
 
-/The host's screen: the code for the door, who checked in, and the room as dots and lines./
+/The host's screen with a full room: the code for the door, the room as dots and lines, and who checked in./
 
 [[file:docs/screens/phones.png]]
 
@@ -75,7 +75,7 @@ One Cloudflare Worker in TypeScript, with a D1 database (SQLite). One runtime de
 | The browser's rules | A Content-Security-Policy with no inline style and no inline script |
 | The note to forward | Drafted by a model through OpenRouter and checked by code. A fixed sentence replaces it when the model fails, when its answer was cut, or when the draft says less than that sentence |
 | The detector | Pure functions, no model. =make eval= fails the build under its bar |
-| Tests | 1,065 tests in Node against an in-memory SQLite, through the app's real entry point |
+| Tests | 1,070 tests in Node against an in-memory SQLite, through the app's real entry point |
 
 #+begin_src sh
 npm ci
@@ -87,12 +87,13 @@ make dev     # the app on this computer, with a local database
 =src/routes.ts= lists every address of the app. =CLAUDE.md= holds the rules of the repository.
 
 * How the build was run
-The code was written by Claude Code agents, and the method is part of the entry. One lead agent wrote the plan in [[https://github.com/pdelfino/stan-hack-ai/issues/1][issue #1]] and the shared parts (the data shape, the list of addresses). Each part of the app was then built by a separate agent in its own copy of the repository. No part was merged before a second agent, which had not written it and could not edit it, tried to break it and answered pass or fail. The reviews found real faults, and each is in the log with its fix: a note filter that look-alike letters could pass, a door ticket that a script could use twice, pages that asked the database one question per row, a form reader that passed its tests and broke the next request in the real runtime, and one wrong instruction from the lead itself (a host's button that reached other hosts' rooms). One fault got past every review and every test: on the public link the note for a friend came out cut after a few words, because the model's thinking used up the room for its answer. Walking the live app in real browsers found it.
+The code was written by Claude Code agents, and the method is part of the entry. One lead agent wrote the plan in [[https://github.com/pdelfino/stan-hack-ai/issues/1][issue #1]] and the shared parts (the data shape, the list of addresses). Each part of the app was then built by a separate agent in its own copy of the repository. No part was merged before a second agent, which had not written it and could not edit it, tried to break it and answered pass or fail. The reviews found real faults, and each is in the log with its fix: a note filter that look-alike letters could pass, a door ticket that a script could use twice, pages that asked the database one question per row, a form reader that passed its tests and broke the next request in the real runtime, and one wrong instruction from the lead itself (a host's button that reached other hosts' rooms). One fault got past every review and every test: on the public link the note for a friend came out cut after a few words, because the model's thinking used up the room for its answer. Walking the live app in real browsers found it. A rehearsal with a full made-up room on the live app (one host, sixteen guests, 24 stamps) found two more: on a full screen the map was out of sight, and the sentence shown with a flag said something untrue about an honest guest.
 
 * Limits
 - The host is trusted. A host who lets one person check in five times is not stopped by the app. The room's list on the host's screen is there for that.
 - The detector needs a room: under 10 accounts with stamps it says nothing.
 - A fake group that gets many honest attendees to stamp it looks honest (the numbers above).
+- In a small room an honest account can be flagged. In that rehearsal the detector flagged the four guests who had stamped only each other, and also one honest guest: four stamps away from the host, and stamped with one of the four. A flag is a suggestion on the host's screen. A person's public page changes only when the host presses the button that puts flagged accounts under review.
 - An account lives in the browsers it was linked on. There is no list of them and no way to remove one yet, and when all of them are cleared the account is lost.
 - The link back from a creator's own site is checked only on sites that show the page without a sign-in.
 

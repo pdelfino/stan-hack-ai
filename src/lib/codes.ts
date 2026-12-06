@@ -4,18 +4,23 @@
 //   stamp           on a person's phone. Whoever scans it is standing next to that person.
 //   checkin_ticket  given after a good check-in scan, so the name form can be sent a little later.
 //   stamp_ticket    given after a good stamp scan, for the same reason.
+//   link            on a person's own screen. Whoever scans it may use that person's account on their device.
+//   link_ticket     given after a good link scan, so the button can be pressed a little later.
 //
 // The format, five parts joined by ".":
 //   <one letter for the kind>.<iat in base 36>.<eventId>.<personId or "-">.<first 16 bytes of the HMAC as base64url>
 // An id has only a-z and 2-7 (src/lib/ids.ts), so "." never appears inside a part.
+// A link code and its ticket are about a person and no event: their event part is "-" and they always name a person.
+// Every other kind names an event: a code of one of those kinds with "-" as its event is refused.
 
 import { CODE_FUTURE_SKEW_SECONDS, CODE_STEP_SECONDS, MATCH_CODE_ALPHABET, MATCH_CODE_LENGTH } from "../config";
 import { base64Url } from "./ids";
 
-export type CodeKind = "checkin" | "stamp" | "checkin_ticket" | "stamp_ticket";
+export type CodeKind = "checkin" | "stamp" | "checkin_ticket" | "stamp_ticket" | "link" | "link_ticket";
 
 export interface CodeClaims {
   kind: CodeKind;
+  /** "" for a link code and its ticket, and only for those. */
   eventId: string;
   /** The person who shows the code. "" for a check-in code and its ticket. */
   personId: string;
@@ -27,10 +32,19 @@ export type CodeRefusal = "malformed" | "bad_signature" | "wrong_kind" | "expire
 
 export type CodeResult = ({ ok: true } & CodeClaims) | { ok: false; reason: CodeRefusal };
 
-const LETTER_OF: Record<CodeKind, string> = { checkin: "c", stamp: "s", checkin_ticket: "k", stamp_ticket: "t" };
+const LETTER_OF: Record<CodeKind, string> = {
+  checkin: "c",
+  stamp: "s",
+  checkin_ticket: "k",
+  stamp_ticket: "t",
+  link: "l",
+  link_ticket: "m",
+};
 const KIND_OF = new Map<string, CodeKind>(
   (Object.keys(LETTER_OF) as CodeKind[]).map((kind): [string, CodeKind] => [LETTER_OF[kind], kind]),
 );
+/** The kinds that are about a person and no event. */
+const WITHOUT_EVENT: ReadonlySet<CodeKind> = new Set<CodeKind>(["link", "link_ticket"]);
 
 const ID = /^[a-z2-7]{1,32}$/;
 /** Base 36 with no leading zero, at most 9 digits: every value is a safe integer. */
@@ -87,13 +101,22 @@ const refuse = (reason: CodeRefusal): CodeResult => ({ ok: false, reason });
 /**
  * A string that carries the claims and an HMAC-SHA256 over them, keyed with secret.
  * Only the characters A-Z a-z 0-9 . _ - (safe as one path segment of a URL), and short: it goes into a QR code.
- * The four kinds must not be interchangeable: the kind is part of what is signed.
+ * The kinds must not be interchangeable: the kind is part of what is signed.
  * Rejects when the secret is empty, when iat is not whole seconds, or when an id is not made of a-z and 2-7.
+ * A link code or its ticket: eventId must be "" and personId an id. Every other kind: eventId must be an id.
  */
 export async function signCode(secret: string, claims: CodeClaims): Promise<string> {
   if (!Object.hasOwn(LETTER_OF, claims.kind)) throw new Error("signCode: unknown kind");
   if (!Number.isSafeInteger(claims.iat) || claims.iat < 0 || claims.iat > MAX_IAT) {
     throw new Error("signCode: iat must be whole seconds since 1970");
+  }
+  if (WITHOUT_EVENT.has(claims.kind)) {
+    if (claims.eventId !== "") throw new Error('signCode: eventId must be "" for a link code');
+    if (typeof claims.personId !== "string" || !ID.test(claims.personId)) {
+      throw new Error("signCode: personId must be an id (a-z and 2-7) for a link code");
+    }
+    const linkPayload = `${LETTER_OF[claims.kind]}.${claims.iat.toString(36)}.-.${claims.personId}`;
+    return `${linkPayload}.${await signatureOf(secret, linkPayload)}`;
   }
   if (typeof claims.eventId !== "string" || !ID.test(claims.eventId)) {
     throw new Error("signCode: eventId must be an id (a-z and 2-7)");
@@ -120,17 +143,16 @@ export async function verifyCode(
     if (typeof code !== "string" || code.length > MAX_CODE_LENGTH) return refuse("malformed");
     const parts = code.split(".");
     if (parts.length !== 5) return refuse("malformed");
-    const [letter, iatText, eventId, personText, signature] = parts as [string, string, string, string, string];
+    const [letter, iatText, eventText, personText, signature] = parts as [string, string, string, string, string];
     const kind = KIND_OF.get(letter);
-    if (
-      kind === undefined ||
-      !IAT.test(iatText) ||
-      !ID.test(eventId) ||
-      (personText !== "-" && !ID.test(personText)) ||
-      !SIGNATURE.test(signature)
-    ) {
-      return refuse("malformed");
-    }
+    if (kind === undefined || !IAT.test(iatText) || !SIGNATURE.test(signature)) return refuse("malformed");
+    // A link code and its ticket: no event, always a person. Every other kind: always an event.
+    const withoutEvent = WITHOUT_EVENT.has(kind);
+    const shaped = withoutEvent
+      ? eventText === "-" && ID.test(personText)
+      : ID.test(eventText) && (personText === "-" || ID.test(personText));
+    if (!shaped) return refuse("malformed");
+    const eventId = withoutEvent ? "" : eventText;
     const iat = Number.parseInt(iatText, 36);
 
     // The signature covers the exact characters that came before it.

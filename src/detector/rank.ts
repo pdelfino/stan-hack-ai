@@ -37,7 +37,7 @@ export const MIN_ACCOUNTS_WITH_STAMPS = 10;
 export const SUSPECT_SHARE_OF_MEDIAN = 0.5;
 
 export const REASON_LOW_TRUST =
-  "Almost no trust reaches this account from a host: its stamps stay inside a small group.";
+  "Little trust reaches this account from a host: the chains of stamps that lead to it are few or long.";
 export const REASON_NO_PATH = "No chain of stamps links this account to any host.";
 
 interface Prepared {

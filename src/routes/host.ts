@@ -189,7 +189,11 @@ function firstName(name: string): string {
 async function roomFragment(ctx: Ctx, event: EventRow): Promise<SafeHtml> {
   const room = await listRoom(ctx.db, event.id);
   const active = room.filter((entry) => entry.removedAt === null && entry.person.removed_at === null);
-  const items = room.map((entry) => {
+  // The list: the host first, then everyone else newest first, so the latest arrival is at the top.
+  // listRoom gives the order of arrival; its reverse keeps two arrivals in the same second in a steady order.
+  const hostRows = room.filter((entry) => entry.person.id === event.host_id);
+  const guestRows = room.filter((entry) => entry.person.id !== event.host_id).reverse();
+  const items = [...hostRows, ...guestRows].map((entry) => {
     const isTheHost = entry.person.id === event.host_id;
     const action =
       entry.removedAt !== null
@@ -199,13 +203,14 @@ async function roomFragment(ctx: Ctx, event: EventRow): Promise<SafeHtml> {
           : postButton(`/e/${event.id}/host/remove`, "Remove", { person: entry.person.id }, "quiet");
     return h`<li class="row"><span>${entry.person.name} <span class="muted small">${formatTime(entry.checkedInAt)}</span></span>${action}</li>`;
   });
+  // The map keeps the order of arrival, so a new arrival does not move the earlier dots.
   const nodes: MapNode[] = active.map((entry) => ({
     id: entry.person.id,
     label: firstName(entry.person.name),
     root: entry.person.id === event.host_id,
   }));
   const edges = await roomEdges(ctx.db, event.id, ctx.now());
-  return h`<div class="stack"><h2>${active.length} checked in</h2><ul class="list">${items}</ul>${roomMap(nodes, edges)}</div>`;
+  return h`<div class="stack"><h2>${active.length} checked in</h2>${roomMap(nodes, edges)}<ul class="list">${items}</ul></div>`;
 }
 
 /**

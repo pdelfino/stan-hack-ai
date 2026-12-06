@@ -26,6 +26,8 @@ export const routes: readonly Route[] = [
   ["GET", "/about", home.about],
   ["GET", "/app.css", assets.appCss],
   ["GET", "/app.js", assets.appJs],
+  ["GET", "/apple-touch-icon.png", assets.appleTouchIcon],
+  ["GET", "/og.png", assets.ogPicture],
 
   // slice: events (the host and the door)
   ["GET", "/host", host.hostStart],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterNote, splitSentences } from "../../src/domain/note";
+import { filterNote, findForbiddenClaim, splitSentences } from "../../src/domain/note";
 import { facts } from "./facts";
 
 describe("splitSentences", () => {
@@ -78,5 +78,67 @@ describe("filterNote", () => {
 
   it("returns an empty string when nothing stays", () => {
     expect(filterNote("A lovely afternoon.", facts())).toBe("");
+  });
+});
+
+describe("filterNote against hidden claims", () => {
+  const plain = "She edits her cooking videos well.";
+
+  it.each([
+    ["a zero-width space inside the word", "Her cooking videos are veri​fied."],
+    ["a Cyrillic e in place of e", "Her cooking videos are vеrified."],
+    ["fullwidth letters", "Her cooking videos are ｖｅｒｉｆｉｅｄ."],
+    ["a combining mark inside the word", "Her cooking videos are ve̶rified."],
+    ["a Greek omicron in place of o", "Her cooking videos are οfficial."],
+    ["a Cyrillic capital in a claim", "Her cooking videos are Аuthentic."],
+    ["a word that mixes scripts with no claim", "Her cooking vidеos are fun."],
+  ])("drops a sentence with %s", (_label, sentence) => {
+    expect(filterNote(`${sentence} ${plain}`, facts())).toBe(plain);
+  });
+
+  it("removes invisible characters and folds fullwidth letters in what it returns", () => {
+    expect(filterNote("Her ｃooking vi​deos.", facts())).toBe("Her cooking videos.");
+  });
+
+  it("keeps a name with an accent", () => {
+    const f = facts({ subjectName: "José Zoë" });
+    const s = "José and Zoë make cooking videos.";
+    expect(filterNote(s, f)).toBe(s);
+  });
+
+  it("keeps a name written wholly in another script", () => {
+    const s = "Сергей likes cooking videos.";
+    expect(filterNote(s, facts())).toBe(s);
+  });
+
+  it("keeps a sentence quoting the supporter with plain letters", () => {
+    const s = "Ana showed me how she edits her cooking videos.";
+    expect(filterNote(s, facts())).toBe(s);
+  });
+});
+
+describe("findForbiddenClaim", () => {
+  it("returns null for a clean sentence", () => {
+    expect(findForbiddenClaim("I met Ana in person and liked her cooking videos.")).toBeNull();
+  });
+
+  it.each([
+    ["She is verified.", "verified"],
+    ["A certified chef.", "certified"],
+    ["I guarantee it.", "guarantee"],
+    ["She is trusted.", "trusted"],
+    ["Very trustworthy.", "trustworthy"],
+    ["An authentic voice.", "authentic"],
+    ["Totally legit.", "legit"],
+    ["The official account.", "official"],
+    ["A human, really.", "human"],
+    ["She is a real   person.", "real person"],
+  ])("finds the claim in %j", (text, word) => {
+    expect(findForbiddenClaim(text)).toBe(word);
+  });
+
+  it("reads past lookalikes and invisible characters", () => {
+    expect(findForbiddenClaim("She is vеri​fied.")).toBe("verified");
+    expect(findForbiddenClaim("She is Ηuman.")).toBe("human");
   });
 });

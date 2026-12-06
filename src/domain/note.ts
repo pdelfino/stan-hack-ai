@@ -49,6 +49,54 @@ export const STOP_WORDS = new Set([
  */
 const FORBIDDEN = /\b(?:verif\w*|certif\w*|guarant\w*|trust\w*|authentic\w*|legit\w*|official\w*|human\w*|real\s+(?:person|people|humans?))\b/i;
 
+/** Cyrillic and Greek letters that look like Latin ones, mapped to their Latin twin (lower case). */
+const LOOKALIKES: Record<string, string> = {
+  // Cyrillic, small
+  "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y",
+  "і": "i", "ѕ": "s", "ј": "j", "һ": "h", "ԁ": "d", "к": "k", "т": "t",
+  // Cyrillic, capital
+  "А": "a", "В": "b", "Е": "e", "К": "k", "М": "m", "Н": "h", "О": "o",
+  "Р": "p", "С": "c", "Т": "t", "Х": "x", "У": "y", "І": "i", "Ѕ": "s",
+  "Ј": "j", "Һ": "h", "Ԁ": "d",
+  // Greek, small
+  "α": "a", "ε": "e", "ο": "o", "ρ": "p", "ν": "v", "ι": "i", "κ": "k",
+  "τ": "t", "υ": "u",
+  // Greek, capital
+  "Α": "a", "Β": "b", "Ε": "e", "Ζ": "z", "Η": "h", "Ι": "i", "Κ": "k",
+  "Μ": "m", "Ν": "n", "Ο": "o", "Ρ": "p", "Τ": "t", "Υ": "y", "Χ": "x",
+};
+
+/** The text the filter works on and returns: compatibility forms folded (fullwidth to plain), invisible characters gone. */
+function normalizeDraft(text: string): string {
+  return text.normalize("NFKC").replace(/\p{Cf}/gu, "");
+}
+
+/** What a text looks like to a reader: accents and marks off, invisible characters off, lookalike letters made Latin. */
+function skeleton(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[\p{M}\p{Cf}]/gu, "")
+    .replace(/[Ͱ-ϿЀ-ԯ]/g, (c) => LOOKALIKES[c] ?? c)
+    .toLowerCase();
+}
+
+/**
+ * The claim the product never makes found in a text, as a person would read it ("verified"), or null.
+ * Reads the skeleton, so invisible characters, accents and Cyrillic or Greek lookalikes do not hide a claim.
+ */
+export function findForbiddenClaim(text: string): string | null {
+  const match = skeleton(text).match(FORBIDDEN);
+  return match ? match[0].replace(/\s+/g, " ") : null;
+}
+
+/** True when one word mixes Latin letters with letters of another script ("vеrified" with a Cyrillic e). */
+function mixesScripts(text: string): boolean {
+  for (const word of text.match(/[\p{L}\p{M}]+/gu) ?? []) {
+    if (/\p{Script=Latin}/u.test(word) && /(?![\p{Script=Latin}])\p{L}/u.test(word)) return true;
+  }
+  return false;
+}
+
 const LINK = /\b(?:https?:\/\/|www\.)\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?/gi;
 
 /** The words of a text: letters and digits, lower case, punctuation ignored. */
@@ -116,9 +164,14 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
  *     verified, certified, guarantee, trusted, trustworthy, authentic, legit, official, human, real person.
  *   - At most 3 sentences and 400 characters in total; what goes beyond is dropped from the end.
  *   - Links in the draft are removed: the only link is the one the code appends.
+ *
+ * This is a seatbelt, not a wall. It reads past invisible characters, accents, fullwidth letters and Cyrillic or
+ * Greek lookalikes, and drops a word that mixes scripts. It does not catch spaced-out letters ("v e r i f i e d")
+ * or digit swaps ("ver1fied"). That is acceptable: the note is the supporter's own message to their own friends,
+ * and the filter exists so the model adds no claim, not to stop a person who works hard to write one.
  */
 export function filterNote(draft: string, facts: NoteFacts): string {
-  const cleaned = draft
+  const cleaned = normalizeDraft(draft)
     // A link swallows the punctuation after it; give the end of the sentence back.
     .replace(LINK, (link) => ` ${link.match(/[.!?,;:)]*$/)?.[0] ?? ""}`)
     .replace(/\p{Extended_Pictographic}/gu, " ")
@@ -132,7 +185,7 @@ export function filterNote(draft: string, facts: NoteFacts): string {
   for (const raw of splitSentences(cleaned)) {
     const sentence = raw.replace(/\s+([.!?,;:])/g, "$1").trim();
     if (words(sentence).length === 0) continue;
-    if (FORBIDDEN.test(sentence)) continue;
+    if (findForbiddenClaim(sentence) || mixesScripts(sentence)) continue;
     const anchored = [...contentWords(sentence)].some((w) => anchors.has(w));
     if (anchored || onlyRestatesFacts(sentence, facts)) kept.push(sentence);
   }

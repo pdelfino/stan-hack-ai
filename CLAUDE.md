@@ -18,7 +18,7 @@ Thomas records that two people met in person, inside a hosted event. The badge a
 | `src/types.ts`, `src/config.ts`, `src/brand.ts` | Shared types, the numbers of the protocol, the names. |
 | `src/lib/` | Database adapter, session, signed codes, HTTP helpers, validation. |
 | `src/ui/` | The `h` template (escapes everything), the layout, the QR code, the one stylesheet and the one script. |
-| `src/domain/` | Rules about the data: what counts, who is trusted, the note to forward. |
+| `src/domain/` | Rules about the data: what counts, who confirmed whom, the note to forward. |
 | `src/detector/` | The ranking that finds groups of fake accounts. Pure functions. |
 | `src/routes/` | One file per group of pages. |
 | `test/` | Tests run in Node against an in-memory SQLite, through the real entry point. |

@@ -72,15 +72,15 @@ export async function liveRanking(db: Db, now: number): Promise<LiveRanking> {
 }
 
 /**
- * The rows of the flags table for the people of one room: an active check-in at this event, not removed by the
- * operator (the same people as the host's list). One query.
+ * The rows of the flags table for everyone with a check-in at this event, removed or not: the people whose rows this
+ * event's host keeps in step with the detector. A guest whose check-in the host removed is in it, so the host's button
+ * can still clear their row. One query.
  */
 export function listRoomFlags(db: Db, eventId: string): Promise<Flag[]> {
   return db.all<Flag>(
     `SELECT f.person_id, f.score, f.reason, f.run_at
      FROM flags f
-     JOIN checkins c ON c.person_id = f.person_id AND c.event_id = ? AND c.removed_at IS NULL
-     JOIN people p ON p.id = f.person_id AND p.removed_at IS NULL
+     JOIN checkins c ON c.person_id = f.person_id AND c.event_id = ?
      ORDER BY f.person_id`,
     eventId,
   );
@@ -114,7 +114,9 @@ export function hostHasStampIn(graph: Graph, hostId: string, personIds: Iterable
 export const FLAG_IDS_PER_DELETE = 100;
 
 /**
- * The statements that make the flags rows of these people (one room) hold exactly these suspects: DELETEs of the
+ * The statements that make the flags rows of these people hold exactly these suspects. The caller passes everyone
+ * with a check-in at the event, removed or not, so a guest the host removed at the door loses a stale row and keeps
+ * one only if the detector flags them now. DELETEs of the
  * rows of these people, at most FLAG_IDS_PER_DELETE ids each, then INSERTs of at most FLAG_ROWS_PER_STATEMENT rows
  * each. A suspect who is not one of these people is not written. A row of anyone else is left as it is.
  * Run them in one batch.
@@ -137,7 +139,7 @@ export function roomFlagsStatements(personIds: string[], suspects: Suspect[], ru
   return statements;
 }
 
-/** Writes the flags of one room, all or nothing. Rows of people outside the room are not touched. */
+/** Writes the flags of these people (one event's check-ins), all or nothing. Rows of anyone else are not touched. */
 export async function writeRoomFlags(db: Db, personIds: string[], suspects: Suspect[], runAt: number): Promise<void> {
   const statements = roomFlagsStatements(personIds, suspects, runAt);
   if (statements.length > 0) await db.batch(statements);

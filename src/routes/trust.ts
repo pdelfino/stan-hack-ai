@@ -48,15 +48,27 @@ async function hostedEvent(ctx: Ctx, eventId: string): Promise<EventRow | Respon
   return event;
 }
 
-/** Active check-ins at this event of people the operator did not remove. One query. */
-function roomPeople(ctx: Ctx, eventId: string): Promise<Person[]> {
-  return ctx.db.all<Person>(
-    `SELECT p.id, p.slug, p.name, p.public_url, p.link_checked_at, p.met_link, p.is_root, p.removed_at, p.created_at
+interface Room {
+  /** The list on the panel: active check-ins at this event of people the operator did not remove. */
+  people: Person[];
+  /** Everyone with a check-in at this event, removed or not: the people whose flag rows the button keeps in step. */
+  allIds: string[];
+}
+
+/** The room of this event, and everyone who ever checked in to it. One query. */
+async function roomPeople(ctx: Ctx, eventId: string): Promise<Room> {
+  const rows = await ctx.db.all<Person & { checkin_removed_at: number | null }>(
+    `SELECT p.id, p.slug, p.name, p.public_url, p.link_checked_at, p.met_link, p.is_root, p.removed_at, p.created_at,
+            c.removed_at AS checkin_removed_at
      FROM checkins c JOIN people p ON p.id = c.person_id
-     WHERE c.event_id = ? AND c.removed_at IS NULL AND p.removed_at IS NULL
+     WHERE c.event_id = ?
      ORDER BY c.created_at, p.name, p.id`,
     eventId,
   );
+  const people = rows
+    .filter((row) => row.checkin_removed_at === null && row.removed_at === null)
+    .map(({ checkin_removed_at: _drop, ...person }) => person);
+  return { people, allIds: rows.map((row) => row.id) };
 }
 
 /**
@@ -65,7 +77,8 @@ function roomPeople(ctx: Ctx, eventId: string): Promise<Person[]> {
  * event: the name, the steps from a host, and for an account the detector flags, the reason exactly as rank.ts words
  * it. Under MIN_ACCOUNTS_WITH_STAMPS accounts with stamps, one sentence with the number. When the host has no counting
  * stamp with anyone in the room, one notice in place of the flags and the button. The button is shown only when what
- * the detector says about this room differs from what the flags table holds for this room.
+ * the detector says about everyone with a check-in here (removed at the door or not) differs from what the flags
+ * table holds for them.
  * A fixed number of queries whatever the size of the room: the session, the event, the graph (two), the room, the
  * room's flags.
  */
@@ -73,12 +86,14 @@ export const trustFragment: Handler = async (_req, ctx, params) => {
   const event = await hostedEvent(ctx, params.event ?? "");
   if (event instanceof Response) return event;
   const live = await liveRanking(ctx.db, ctx.now());
-  const people = await roomPeople(ctx, event.id);
+  const { people, allIds } = await roomPeople(ctx, event.id);
   const flags = await listRoomFlags(ctx.db, event.id);
 
   const roomIds = people.map((person) => person.id);
   const followable = hostHasStampIn(live.graph, event.host_id, roomIds);
   const roomSuspects = followable ? suspectsIn(live.suspects, roomIds) : [];
+  // The button compares over everyone with a check-in here, so a stale row of a guest removed at the door shows it.
+  const keptSuspects = followable ? suspectsIn(live.suspects, allIds) : [];
   const steps = new Map(live.ranked.map((r) => [r.id, r.steps]));
   const suspects = new Map<string, Suspect>(roomSuspects.map((s) => [s.id, s]));
   const underReview = new Set(flags.map((flag) => flag.person_id));
@@ -101,7 +116,7 @@ export const trustFragment: Handler = async (_req, ctx, params) => {
     ? h`<p class="small muted">${NO_PATH_HELP_LINE}</p>`
     : null;
   const action =
-    followable && flagsDiffer(flags, roomSuspects)
+    followable && flagsDiffer(flags, keptSuspects)
       ? h`<div class="stack tight"><p class="small muted">${SCOPE_LINE}</p>${postButton(`/e/${event.id}/host/detect`, DETECT_BUTTON, {}, "danger")}</div>`
       : null;
 
@@ -114,9 +129,9 @@ ${notice}<ul class="list">${items}</ul>${noPathHelp}${action}</div>`;
 /**
  * POST /e/:event/host/detect
  * The event's host only (404 otherwise, nothing written). Ranks the whole live graph now and, in one batch, makes the
- * flags rows of the people checked in to this event hold the detector's current suspects among them: person, score,
- * reason, time of the run. A person of the room it no longer flags leaves the table. Rows of people who are not in
- * this room are left exactly as they are. Nothing named by the request is written. When the host has no counting stamp
+ * flags rows of everyone with a check-in at this event (removed at the door or not) hold the detector's current
+ * suspects among them: person, score, reason, time of the run. A person it no longer flags leaves the table. Rows of
+ * people who never checked in here are left exactly as they are. Nothing named by the request is written. When the host has no counting stamp
  * with anyone in the room, 409 with the notice and nothing written. Redirects to /e/:event/host.
  */
 export const runDetector: Handler = async (req, ctx, params) => {
@@ -125,8 +140,9 @@ export const runDetector: Handler = async (req, ctx, params) => {
   if (event instanceof Response) return event;
   const now = ctx.now();
   const live = await liveRanking(ctx.db, now);
-  const roomIds = (await roomPeople(ctx, event.id)).map((person) => person.id);
+  const { people, allIds } = await roomPeople(ctx, event.id);
+  const roomIds = people.map((person) => person.id);
   if (!hostHasStampIn(live.graph, event.host_id, roomIds)) return errorPage(409, NO_HOST_STAMP_LINE);
-  await writeRoomFlags(ctx.db, roomIds, live.suspects, now);
+  await writeRoomFlags(ctx.db, allIds, live.suspects, now);
   return redirect(`/e/${event.id}/host`);
 };

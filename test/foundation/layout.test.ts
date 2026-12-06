@@ -34,6 +34,9 @@ const ANA: Person = {
 
 const EVIL = `"><script>alert(1)</script>`;
 
+/** Each starts with one slash, like a path of this app. A browser drops the tab or the line break and reads "//evil.com". */
+const HIDDEN_SLASHES = ["/\t/evil.com", "/\n/evil.com", "/\r/evil.com", "/\r\n/evil.com", "/\t\n\r/evil.com", "/\t\\evil.com"];
+
 /** Every class name written in a piece of HTML. */
 function classesIn(html: string): string[] {
   const found = new Set<string>();
@@ -144,6 +147,10 @@ describe("poll", () => {
   it("only fetches from this app", () => {
     expect(poll("javascript:alert(1)", 3, h``).value).toContain('data-poll="#"');
   });
+
+  it("does not fetch from an address a browser would read as another site", () => {
+    for (const url of HIDDEN_SLASHES) expect(poll(url, 3, h``).value, JSON.stringify(url)).toBe('<div data-poll="#" data-every="3"></div>');
+  });
 });
 
 describe("postButton", () => {
@@ -168,6 +175,12 @@ describe("postButton", () => {
     const html = postButton(`/x${EVIL}`, EVIL, { [EVIL]: EVIL }).value;
     expect(html).not.toContain("<script>");
   });
+
+  it("does not post to an address a browser would read as another site", () => {
+    for (const action of HIDDEN_SLASHES) {
+      expect(postButton(action, "x").value, JSON.stringify(action)).toBe('<form method="post" action="#"><button class="btn" type="submit">x</button></form>');
+    }
+  });
 });
 
 describe("linkButton", () => {
@@ -188,6 +201,36 @@ describe("linkButton", () => {
     }
   });
 
+  it("goes nowhere when a tab or a line break hides a second slash", () => {
+    // A browser takes tabs and line breaks out of an address before it reads it: each of these is "//evil.com" to it.
+    for (const href of HIDDEN_SLASHES) expect(linkButton(href, "x").value, JSON.stringify(href)).toBe('<a class="btn" href="#">x</a>');
+  });
+
+  it("goes nowhere for an address with white space or a control character anywhere", () => {
+    const marks = ["\t", "\n", "\r", "\v", "\f", " ", "\0", "\u0001", "\u001b", "\u001f", "\u007f", "\u0080", "\u0085", "\u009f", " ", " ", " "];
+    for (const mark of marks) {
+      const name = `U+${(mark.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`;
+      for (const href of [`/${mark}/evil.com`, `/r/abc${mark}`, `/r/a${mark}bc?x=1`, `${mark}/r/abc`, `https://stan.store/a${mark}na`, `https://stan.store/ana${mark}`]) {
+        expect(linkButton(href, "x").value, `${name} in ${JSON.stringify(href)}`).toBe('<a class="btn" href="#">x</a>');
+      }
+    }
+  });
+
+  it("still goes to an ordinary path or https address, with its spaces written %20 or +", () => {
+    const fine = [
+      "/",
+      "/me",
+      "/r/abc234defg5",
+      "/e/abc/host/room?since=1765000000#top",
+      "/r/abc?note=two%20words+more%09x",
+      "/p/zoé-müller",
+      "https://stan.store/ana",
+      "https://www.instagram.com/ana.souza/?hl=en",
+      "HTTPS://stan.store/ana",
+    ];
+    for (const href of fine) expect(linkButton(href, "x").value, href).toBe(`<a class="btn" href="${href}">x</a>`);
+  });
+
   it("escapes the label", () => {
     expect(linkButton("/x", EVIL).value).not.toContain("<script>");
   });
@@ -202,6 +245,12 @@ describe("formPost, field and hidden", () => {
 
   it("formPost takes a kind for its button", () => {
     expect(formPost("/x", h``, "Delete", "danger").value).toContain('<button class="btn btn-danger" type="submit">Delete</button>');
+  });
+
+  it("formPost does not post to an address a browser would read as another site", () => {
+    for (const action of [...HIDDEN_SLASHES, "//evil.com", "javascript:alert(1)"]) {
+      expect(formPost(action, h``, "x").value, JSON.stringify(action)).toBe('<form class="stack" method="post" action="#"><button class="btn" type="submit">x</button></form>');
+    }
   });
 
   it("field is a label around a text input", () => {
@@ -343,7 +392,10 @@ describe("roomMap", () => {
     const svg = roomMap(nodes, [["h", "a"], ["a", "b"]]).value;
     expect(svg).toMatch(/^<svg class="map" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 480 300" role="img" aria-label="[^"]+">/);
     expect(svg.match(/<circle /g)).toHaveLength(4);
-    expect(svg.match(/<line class="map-edge" /g)).toHaveLength(2);
+    // The host to Ana is a straight line. Ana to Bruno, with the host in the middle, is a curve.
+    expect(svg.match(/class="map-edge"/g)).toHaveLength(2);
+    expect(svg.match(/<line class="map-edge" /g)).toHaveLength(1);
+    expect(svg.match(/<path class="map-edge" /g)).toHaveLength(1);
   });
 
   it("draws the host as a root, in the middle", () => {
@@ -389,6 +441,222 @@ describe("roomMap", () => {
 
   it("draws an empty room without failing", () => {
     expect(roomMap([], []).value).toMatch(/^<svg class="map"[^>]*><\/svg>$/);
+  });
+
+  // The middle of the map, the radius of the host's dot there, and the ring the others stand on (see roomMap).
+  const MIDDLE = { x: 240, y: 150 };
+  const HOST_RADIUS = 9;
+  const RING = { x: 130, y: 100 };
+  const HOST = { id: "h", label: "Host", root: true };
+  const guests = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `p${index}`, label: `Person ${index}` }));
+  const fromMiddle = (x: number, y: number) => Math.hypot(x - MIDDLE.x, y - MIDDLE.y);
+
+  /**
+   * Every curved line of a map, measured. The curve is walked in 400 steps.
+   *   from, to, control    its two ends and its control point
+   *   controlFromMiddle    how far the control point is from the middle
+   *   straightFromMiddle   how far from the middle the half-way point of a straight line between the ends would be
+   *   nearest              how near the curve comes to the middle
+   *   farthestOut          how far out it goes: 1 is on the ring
+   *   bend                 how far the curve's half-way point is off the straight line: above 0 on the side away from the middle
+   */
+  function curves(svg: string) {
+    const number = "(-?\\d+(?:\\.\\d+)?)";
+    const shape = new RegExp(`<path class="map-edge" d="M ${number} ${number} Q ${number} ${number} ${number} ${number}"/>`, "g");
+    return [...svg.matchAll(shape)].map((match) => {
+      const [x1, y1, qx, qy, x2, y2] = match.slice(1).map(Number);
+      let nearest = Number.POSITIVE_INFINITY;
+      let farthestOut = 0;
+      for (let step = 0; step <= 400; step++) {
+        const t = step / 400;
+        const x = (1 - t) ** 2 * x1 + 2 * t * (1 - t) * qx + t ** 2 * x2;
+        const y = (1 - t) ** 2 * y1 + 2 * t * (1 - t) * qy + t ** 2 * y2;
+        nearest = Math.min(nearest, fromMiddle(x, y));
+        farthestOut = Math.max(farthestOut, Math.hypot((x - MIDDLE.x) / RING.x, (y - MIDDLE.y) / RING.y));
+      }
+      // Which side of the straight line a point is on, and how far from it.
+      const length = Math.hypot(x2 - x1, y2 - y1);
+      const side = (x: number, y: number) => ((x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)) / length;
+      const halfWay = side(0.25 * x1 + 0.5 * qx + 0.25 * x2, 0.25 * y1 + 0.5 * qy + 0.25 * y2);
+      const middleSide = side(MIDDLE.x, MIDDLE.y);
+      const bend = Math.abs(middleSide) < 0.5 ? Math.abs(halfWay) : -Math.sign(middleSide) * halfWay;
+      return {
+        from: [x1, y1],
+        to: [x2, y2],
+        control: [qx, qy],
+        controlFromMiddle: fromMiddle(qx, qy),
+        straightFromMiddle: fromMiddle((x1 + x2) / 2, (y1 + y2) / 2),
+        nearest,
+        farthestOut,
+        bend,
+      };
+    });
+  }
+
+  it("with a host and two others, draws the line between the two as a curve that stays clear of the host", () => {
+    // The two stand opposite each other, at the top and at the bottom: a straight line would run through the host.
+    const svg = roomMap([HOST, { id: "a", label: "Ana" }, { id: "b", label: "Bruno" }], [["a", "b"]]).value;
+    expect(svg).not.toContain("<line");
+    expect(svg.match(/class="map-edge"/g)).toHaveLength(1);
+    const drawn = curves(svg);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0].from).toEqual([240, 50]);
+    expect(drawn[0].to).toEqual([240, 250]);
+    expect(drawn[0].straightFromMiddle).toBe(0);
+    // The control point is far from the host's dot, and so is every point of the curve.
+    expect(drawn[0].controlFromMiddle).toBeGreaterThan(HOST_RADIUS + 60);
+    expect(drawn[0].nearest).toBeGreaterThan(HOST_RADIUS + 30);
+    expect(svg).toContain('<path class="map-edge" d="M 240 50 Q 136 150 240 250"/>');
+  });
+
+  it("with a host and six others, keeps a line between neighbours and a line between opposite people clear of the host", () => {
+    const svg = roomMap(
+      [HOST, ...guests(6)],
+      [
+        ["p0", "p1"],
+        ["p0", "p3"],
+        ["p1", "p4"],
+        ["p2", "p5"],
+        ["p0", "p2"],
+        ["p5", "p0"],
+      ],
+    ).value;
+    expect(svg).not.toContain("<line");
+    const drawn = curves(svg);
+    expect(drawn).toHaveLength(6);
+    for (const curve of drawn) {
+      expect(curve.controlFromMiddle, `control point of ${JSON.stringify(curve)}`).toBeGreaterThan(HOST_RADIUS + 50);
+      expect(curve.nearest, `nearest point of ${JSON.stringify(curve)}`).toBeGreaterThan(HOST_RADIUS + 30);
+    }
+    // The three lines between opposite people would each run through the middle if they were straight.
+    expect(drawn.filter((curve) => curve.straightFromMiddle < 0.2)).toHaveLength(3);
+  });
+
+  it("bends a curve away from the middle, and more the nearer the straight line would pass", () => {
+    const drawn = curves(
+      roomMap(
+        [HOST, ...guests(6)],
+        [
+          ["p0", "p1"],
+          ["p0", "p2"],
+          ["p0", "p3"],
+        ],
+      ).value,
+    );
+    const [neighbours, oneBetween, opposite] = drawn.map((curve) => curve.bend);
+    // Two neighbours get a line that is nearly straight, and still on the far side of the straight line.
+    expect(neighbours).toBeGreaterThan(0.3);
+    expect(neighbours).toBeLessThan(2);
+    expect(oneBetween).toBeGreaterThan(neighbours + 5);
+    expect(opposite).toBeGreaterThan(oneBetween + 5);
+  });
+
+  it("bends every curve to the side away from the middle, never toward it", () => {
+    // Up to seven people. In a fuller ring two neighbours get a bend smaller than the one decimal a place is written to.
+    for (const count of [3, 4, 5, 6, 7]) {
+      const pairs: Array<[string, string]> = [];
+      for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) pairs.push([`p${i}`, `p${j}`]);
+      const drawn = curves(roomMap([HOST, ...guests(count)], pairs).value);
+      expect(drawn).toHaveLength(pairs.length);
+      for (const curve of drawn) expect(curve.bend, `${count} people, ${JSON.stringify(curve)}`).toBeGreaterThan(0.2);
+    }
+  });
+
+  it("never lets a curve near the middle or outside the ring, whatever the size of the room", () => {
+    for (let count = 2; count <= 25; count++) {
+      const people = guests(count);
+      const pairs: Array<[string, string]> = [];
+      for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) pairs.push([`p${i}`, `p${j}`]);
+      const drawn = curves(roomMap([HOST, ...people], pairs).value);
+      expect(drawn, `${count} people`).toHaveLength(pairs.length);
+      for (const curve of drawn) {
+        // 40 units is the least the curve keeps from the middle; places are written to one decimal.
+        expect(curve.nearest, `${count} people, ${JSON.stringify(curve)}`).toBeGreaterThanOrEqual(39.8);
+        // Names are outside the ring: a curve that stays inside never runs over one.
+        expect(curve.farthestOut, `${count} people, ${JSON.stringify(curve)}`).toBeLessThanOrEqual(1.002);
+      }
+    }
+  });
+
+  it("keeps a line from the host to a person straight", () => {
+    const three = [HOST, { id: "a", label: "Ana" }, { id: "b", label: "Bruno" }];
+    expect(roomMap(three, [["h", "a"]]).value).toContain('<line class="map-edge" x1="240" y1="150" x2="240" y2="50"/>');
+    expect(roomMap(three, [["b", "h"]]).value).toContain('<line class="map-edge" x1="240" y1="250" x2="240" y2="150"/>');
+    const both = roomMap(three, [["h", "a"], ["h", "b"]]).value;
+    expect(both.match(/<line class="map-edge" /g)).toHaveLength(2);
+    expect(both).not.toContain("<path");
+  });
+
+  it("draws the same map for the same room, every time", () => {
+    const draw = () =>
+      roomMap(
+        [{ id: "h", label: "Host", root: true }, ...guests(6)],
+        [
+          ["h", "p0"],
+          ["p0", "p3"],
+          ["p1", "p2"],
+          ["p4", "p1"],
+        ],
+      ).value;
+    expect(draw()).toBe(draw());
+  });
+
+  it("bends to the same side whichever of the two a pair names first", () => {
+    for (const count of [2, 3, 4, 6, 7]) {
+      const people = [HOST, ...guests(count)];
+      for (let other = 1; other < count; other++) {
+        const [there] = curves(roomMap(people, [["p0", `p${other}`]]).value);
+        const [back] = curves(roomMap(people, [[`p${other}`, "p0"]]).value);
+        expect(back.control, `${count} people, p0 and p${other}`).toEqual(there.control);
+        expect(back.from).toEqual(there.to);
+        expect(back.to).toEqual(there.from);
+      }
+    }
+  });
+
+  it("takes a line between two opposite people over the middle or to its left, never under it where the host's name is", () => {
+    for (const count of [2, 4, 6, 8, 12, 24]) {
+      const people = [HOST, ...guests(count)];
+      for (let seat = 0; seat < count / 2; seat++) {
+        const [curve] = curves(roomMap(people, [[`p${seat}`, `p${seat + count / 2}`]]).value);
+        const [x, y] = curve.control;
+        expect(y < MIDDLE.y || (y === MIDDLE.y && x < MIDDLE.x), `${count} people, seat ${seat}: control point ${x},${y}`).toBe(true);
+      }
+    }
+  });
+
+  it("keeps every line straight when no one stands in the middle", () => {
+    const twoHosts = [{ id: "h1", label: "Host", root: true }, { id: "h2", label: "Other host", root: true }, ...guests(4)];
+    const pairs: Array<[string, string]> = [
+      ["p0", "p2"],
+      ["p1", "p3"],
+      ["h1", "p0"],
+      ["h1", "h2"],
+    ];
+    const hosted = roomMap(twoHosts, pairs).value;
+    expect(hosted.match(/<line class="map-edge" /g)).toHaveLength(4);
+    expect(hosted).not.toContain("<path");
+    const noHost = roomMap(guests(4), [
+      ["p0", "p2"],
+      ["p1", "p3"],
+    ]).value;
+    expect(noHost.match(/<line class="map-edge" /g)).toHaveLength(2);
+    expect(noHost).not.toContain("<path");
+  });
+
+  it("leaves out a curve to someone who is not on the map, and a curve from a person to themselves", () => {
+    const svg = roomMap(nodes, [["a", "zz"], ["a", "a"], ["zz", "b"]]).value;
+    expect(svg).not.toContain("<path");
+    expect(svg).not.toContain("map-edge");
+  });
+
+  it("writes a curve with no style attribute and nothing but numbers in its shape", () => {
+    const svg = roomMap([HOST, ...guests(5)], [["p0", "p2"], ["p1", "p4"]]).value;
+    expect(svg).not.toContain("style=");
+    for (const shape of svg.matchAll(/<path [^>]*>/g)) {
+      expect(shape[0]).toMatch(/^<path class="map-edge" d="M -?[\d.]+ -?[\d.]+ Q -?[\d.]+ -?[\d.]+ -?[\d.]+ -?[\d.]+"\/>$/);
+    }
+    expect(svg.match(/<path /g)).toHaveLength(2);
   });
 });
 

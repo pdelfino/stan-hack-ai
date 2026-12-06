@@ -18,30 +18,68 @@ export function redirect(location: string, setCookie?: string): Response {
   return new Response(null, { status: 303, headers });
 }
 
-/** A form of this app is a few short fields. A body larger than this is not one of ours. */
+/** A form of this app is a few short fields. A body larger than this, counted in bytes, is not one of ours. */
 const FORM_MAX_BYTES = 64 * 1024;
 
 /**
  * The fields of a form post (application/x-www-form-urlencoded), each value trimmed. No body or another type gives {}.
- * A field sent twice keeps its last value. A body over 64 KB gives {}.
+ * A field sent twice keeps its last value. A body over 64 KB, counted in bytes, gives {}: the body is read
+ * piece by piece, and past the limit each piece is thrown away as it comes.
  */
 export async function readForm(req: Request): Promise<Record<string, string>> {
   const fields: Record<string, string> = {};
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (type !== "application/x-www-form-urlencoded") return fields;
+  // A length the sender declares over the limit is refused with the body left untouched (the server then deals
+  // with it itself). A smaller length is not trusted: the bytes are counted below.
   if (Number(req.headers.get("content-length") ?? "0") > FORM_MAX_BYTES) return fields;
-  let text: string;
-  try {
-    text = await req.text();
-  } catch {
-    return fields;
-  }
-  if (text.length > FORM_MAX_BYTES) return fields;
+  const text = await bodyText(req, FORM_MAX_BYTES);
+  if (text === null) return fields;
   for (const [name, value] of new URLSearchParams(text)) {
     if (name === "__proto__") continue;
     fields[name] = value.trim();
   }
   return fields;
+}
+
+/**
+ * The body as text (UTF-8), read piece by piece. No body is "". null when the body is over maxBytes or cannot be read.
+ * A body over the limit is still read to its end, each piece thrown away as it comes, so no more than maxBytes is
+ * ever held. It is never cut short with reader.cancel(): under wrangler dev a body dropped half-way made the next
+ * request to the server fail (503, for the next form from any sender).
+ */
+async function bodyText(req: Request, maxBytes: number): Promise<string | null> {
+  if (req.body === null) return "";
+  // One decoder for the whole body: a character cut in two by the end of a piece is put back together.
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  let tooLarge = false;
+  try {
+    const reader = req.body.getReader();
+    try {
+      let piece = await reader.read();
+      while (!piece.done) {
+        if (!tooLarge) {
+          bytes += piece.value.byteLength;
+          if (bytes > maxBytes) {
+            // From here on nothing is kept: what was read is let go and every later piece is only passed over.
+            tooLarge = true;
+            text = "";
+          } else {
+            text += decoder.decode(piece.value, { stream: true });
+          }
+        }
+        piece = await reader.read();
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return tooLarge ? null : text + decoder.decode();
+  } catch {
+    // A body that was already read, or a connection that broke: half a form is not a form.
+    return null;
+  }
 }
 
 const ERROR_TITLES: Record<number, string> = {

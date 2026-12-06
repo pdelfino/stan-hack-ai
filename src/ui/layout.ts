@@ -20,8 +20,10 @@
 //   hidden(name, value)                     A hidden input, for a ticket inside formPost.
 //   qrBlock(qr, caption)                    A QR code (qrSvg from src/ui/qr.ts) on a white card, with one line under it.
 //   roomMap(nodes, edges)                   The map of a room as SVG: one dot per person, one line per pair. A root is drawn in red.
+//                                           With one root, in the middle, a line between two others curves round it.
 //   formatDate(seconds), formatTime(seconds)    "6 December 2026" and "19:42", Toronto time. Plain strings: put them in h.
 //   An href or action must be a path of this app ("/e/abc") or an http(s) URL. Anything else becomes "#".
+//   So does an address with a space, a tab or a line break in it: put typed text in a query with encodeURIComponent.
 //   To send a page: respondHtml, errorPage, redirect and readForm, in src/lib/http.ts. To test one: makeApp() in test/helpers/app.ts.
 //
 // Classes:
@@ -38,7 +40,7 @@
 //   .notice       A boxed line that tells the person something.
 //   .error        A boxed line that says something went wrong. The only red besides the stamp, a danger button and the focus ring.
 //   .map          An <svg> map of the room, if you draw one by hand instead of roomMap. Use a viewBox of about 480 by 300.
-//   .map-edge     A <line> between two people who met.
+//   .map-edge     A <line> between two people who met, or a curved <path> that goes round someone in between.
 //   .map-node     A <circle> for a person (r of about 7).
 //   .map-root     Added to .map-node for a host: drawn in the stamp red.
 //   .map-label    A <text> with a name (11 units tall).
@@ -100,8 +102,15 @@ const ICON = `data:image/svg+xml,${encodeURIComponent(
     `<text x="32" y="43" text-anchor="middle" font-family="Georgia, serif" font-size="30" font-weight="700" fill="#c0341d">${APP_NAME.slice(0, 1)}</text></svg>`,
 )}`;
 
-/** A path of this app or an http(s) URL, as it is. Anything else (javascript:, data:, "//host") becomes "#". */
+/**
+ * A path of this app or an http(s) URL, as it is. Anything else (javascript:, data:, "//host") becomes "#".
+ * So does an address with white space or a control character anywhere in it: a browser drops a tab or a
+ * line break from an address before it reads it, so "/<tab>/host" would be read as "//host", another site.
+ * A space that belongs in an address is written %20 or +.
+ */
 function safeUrl(url: string): string {
+  // \s is every white space, with U+0020 and the line and paragraph separators. \p{Cc} is U+0000 to U+001F and U+007F to U+009F.
+  if (/[\s\p{Cc}]/u.test(url)) return "#";
   if (/^\/(?![/\\])/.test(url) || /^https?:\/\//i.test(url)) return url;
   return "#";
 }
@@ -220,12 +229,27 @@ export function qrBlock(qr: SafeHtml, caption: string): SafeHtml {
 
 const MAP_WIDTH = 480;
 const MAP_HEIGHT = 300;
+/** The ring the people stand on: this far from the middle to the side, and this far above and below. */
+const MAP_RING_X = 130;
+const MAP_RING_Y = 100;
 const MAP_LABELS_UP_TO = 24;
+/**
+ * How near the middle a curved line may come, as a share of the ring: 0.4 is 40 units above or below the middle
+ * and 52 to its side. The dot in the middle has a radius of 9.
+ */
+const MAP_CLEAR = 0.4;
 
 /**
  * The map of a room as SVG: one dot per node, one line per edge. An edge that names an unknown id is left out.
  * People stand on a ring. A single root (the host) stands in the middle. Names are shown for up to 24 people;
  * beyond that the map shows only the dots (a name is still the dot's title).
+ *
+ * A line is straight, with one exception. When someone stands in the middle, a straight line between two people
+ * on the ring can run through the middle dot, and then reads as "the host met both" when the two met each other.
+ * So that line is a curve (a <path>) that bends away from the middle: a little for two neighbours, more the
+ * nearer the straight line would pass, and never nearer to the middle than MAP_CLEAR. It stays inside the ring,
+ * clear of the names. Two people exactly opposite each other have no side that is "away": their curve goes over
+ * the middle, or to its left, the same on every draw and whichever of the two the pair names first.
  */
 export function roomMap(nodes: MapNode[], edges: Array<[string, string]>): SafeHtml {
   const cx = MAP_WIDTH / 2;
@@ -234,21 +258,42 @@ export function roomMap(nodes: MapNode[], edges: Array<[string, string]>): SafeH
   const middle = roots.length === 1 || nodes.length === 1 ? (roots[0] ?? nodes[0]) : undefined;
   const ring = nodes.filter((node) => node !== middle);
   const round = (value: number): number => Math.round(value * 10) / 10;
+  /** The direction of a seat on the ring, seen from the middle. Seat 0 is at the top; half a seat is half-way between two. */
+  const seatAngle = (seat: number): number => (2 * Math.PI * seat) / ring.length - Math.PI / 2;
 
-  const places = new Map<string, { x: number; y: number; dx: number; dy: number }>();
-  if (middle) places.set(middle.id, { x: cx, y: cy, dx: 0, dy: 1 });
+  // seat is the place on the ring, counted from the top; the one in the middle has none (-1).
+  const places = new Map<string, { x: number; y: number; dx: number; dy: number; seat: number }>();
+  if (middle) places.set(middle.id, { x: cx, y: cy, dx: 0, dy: 1, seat: -1 });
   ring.forEach((node, index) => {
-    const angle = (2 * Math.PI * index) / ring.length - Math.PI / 2;
+    const angle = seatAngle(index);
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
-    places.set(node.id, { x: round(cx + 130 * dx), y: round(cy + 100 * dy), dx, dy });
+    places.set(node.id, { x: round(cx + MAP_RING_X * dx), y: round(cy + MAP_RING_Y * dy), dx, dy, seat: index });
   });
 
   const lines = edges.map(([from, to]) => {
     const a = places.get(from);
     const b = places.get(to);
     if (!a || !b || from === to) return null;
-    return h`<line class="map-edge" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`;
+    if (!middle || a.seat < 0 || b.seat < 0) return h`<line class="map-edge" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`;
+
+    // Two people on the ring, with someone in the middle. The seats are taken lower first, so that the curve is
+    // the same whichever of the two the pair names first.
+    const low = Math.min(a.seat, b.seat);
+    const steps = Math.max(a.seat, b.seat) - low;
+    // The shorter way round the ring between the two either lies between their seats, or passes the top (seat 0).
+    // Exactly opposite (twice the steps is the whole ring) both ways are as long: the way past the top is taken.
+    const pastTheTop = 2 * steps >= ring.length;
+    const halfApart = (Math.PI * (pastTheTop ? ring.length - steps : steps)) / ring.length;
+    const away = seatAngle(low + steps / 2) + (pastTheTop ? Math.PI : 0);
+    // On a ring of radius 1 the straight line passes the middle at the distance cos(halfApart). The curve passes at
+    // that plus MAP_CLEAR * (1 - that) squared: MAP_CLEAR for two opposite people, hardly more than the straight
+    // line for two neighbours. The control point of a quadratic curve lies twice as far out as the curve bends.
+    const straight = Math.cos(halfApart);
+    const reach = straight + 2 * MAP_CLEAR * (1 - straight) ** 2;
+    const controlX = round(cx + MAP_RING_X * reach * Math.cos(away));
+    const controlY = round(cy + MAP_RING_Y * reach * Math.sin(away));
+    return h`<path class="map-edge" d="${`M ${a.x} ${a.y} Q ${controlX} ${controlY} ${b.x} ${b.y}`}"/>`;
   });
 
   const showLabels = nodes.length <= MAP_LABELS_UP_TO;

@@ -120,7 +120,8 @@ export const setMetLink: Handler = async (req, ctx) => {
   const typed = form.link ?? "";
   let link: string | null = null;
   if (typed !== "") {
-    link = cleanLink(typed);
+    // A store link keeps its discount code: this link is shown to people I met and never checked for a link back.
+    link = cleanLink(typed, { keepQuery: true });
     if (link === null) {
       return renderSite(ctx, me, {
         metError: `A link must start with https and be on one of these sites: ${SITES}.`,

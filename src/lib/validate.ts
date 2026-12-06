@@ -44,8 +44,10 @@ export function cleanNote(input: string | undefined): string | null {
  * The link check fetches the stored link, and some sites write the query back into the page (a search box,
  * a canonical link, a sign-in link), so a query could make another person's page seem to link to us.
  * Every allowed site puts a profile in the path, so an honest link loses nothing.
+ * options.keepQuery keeps the query and the fragment, and changes nothing else. Only for the link "for people I met"
+ * (met_link): it is often a store link with a discount code in its query, and it is never checked for a link back.
  */
-export function cleanLink(input: string | undefined): string | null {
+export function cleanLink(input: string | undefined, options: { keepQuery?: boolean } = {}): string | null {
   if (typeof input !== "string") return null;
   const text = input.trim();
   if (text === "" || text.length > LINK_MAX) return null;
@@ -69,8 +71,10 @@ export function cleanLink(input: string | undefined): string | null {
   if (!ALLOWED_LINK_HOSTS.some((site) => host === site || host.endsWith(`.${site}`))) return null;
 
   // No query and no fragment: see above. Setting them empty also drops a bare "?" or "#".
-  url.search = "";
-  url.hash = "";
+  if (options.keepQuery !== true) {
+    url.search = "";
+    url.hash = "";
+  }
 
   // What is stored is the parser's own spelling of the link, so a browser reads it the same way.
   const link = url.href;

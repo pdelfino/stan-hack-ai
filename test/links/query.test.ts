@@ -116,6 +116,33 @@ describe("a link that carries our address in its query", () => {
   });
 });
 
+describe("the link for people I met keeps its query", () => {
+  it("a met link with ?code=FRIENDS#x is stored with it, the public link with the same query without it", async () => {
+    const app = await makeApp();
+    const { person, cookie } = await app.addPerson({ name: "Ana" });
+    const store = "https://stan.store/ana/offer?code=FRIENDS#x";
+
+    const met = await app.request("/me/met-link", { as: cookie, form: { link: store } });
+    expect(met.headers.get("location")).toBe("/me/site");
+    const save = await app.request("/me", { as: cookie, form: { name: "Ana", link: store } });
+    expect(save.status).toBe(303);
+
+    const stored = await getPerson(app.db, person.id);
+    expect(stored?.met_link).toBe(store);
+    expect(stored?.public_url).toBe("https://stan.store/ana/offer");
+  });
+
+  it("every other rule of a link still holds for the met link", async () => {
+    const app = await makeApp();
+    const { person, cookie } = await app.addPerson({ name: "Ana" });
+    for (const link of ["http://stan.store/ana?code=FRIENDS", "https://evil.io/?code=FRIENDS", "https://stan.store:8443/a?code=1"]) {
+      const res = await app.request("/me/met-link", { as: cookie, form: { link } });
+      expect(res.status, link).toBe(400);
+    }
+    expect((await getPerson(app.db, person.id))?.met_link).toBeNull();
+  });
+});
+
 describe("the request of the link check", () => {
   it("names the app from src/brand.ts in its user agent", async () => {
     const app = await makeApp();

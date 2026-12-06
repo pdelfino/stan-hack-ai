@@ -132,6 +132,7 @@ describe("cleanLink", () => {
     ["only spaces", "   "],
   ])("refuses %s", (_what, input) => {
     expect(cleanLink(input)).toBeNull();
+    expect(cleanLink(input, { keepQuery: true })).toBeNull();
   });
 
   it("refuses a link longer than the limit", () => {
@@ -184,6 +185,21 @@ describe("cleanLink", () => {
     expect(cleanLink(`https://linktr.ee/ana#${OUR_PAGE}`)).toBe("https://linktr.ee/ana");
     expect(cleanLink("x.com/ana#")).toBe("https://x.com/ana");
     expect(cleanLink("https://github.com/ana?q=1#top")).toBe("https://github.com/ana");
+  });
+
+  it("with keepQuery, keeps the query and the fragment, and every other rule stays", () => {
+    const store = "https://stan.store/ana/offer?code=FRIENDS#x";
+    expect(cleanLink(store, { keepQuery: true })).toBe(store);
+    expect(cleanLink(store)).toBe("https://stan.store/ana/offer");
+    expect(cleanLink("HTTPS://Stan.Store:443/ana?code=FRIENDS", { keepQuery: true })).toBe("https://stan.store/ana?code=FRIENDS");
+    expect(cleanLink("http://stan.store/ana?code=FRIENDS", { keepQuery: true })).toBeNull();
+    expect(cleanLink("https://evil.io/?u=stan.store", { keepQuery: true })).toBeNull();
+    expect(cleanLink("https://user@stan.store/ana?code=FRIENDS", { keepQuery: true })).toBeNull();
+    expect(cleanLink("https://stan.store:8443/ana?code=FRIENDS", { keepQuery: true })).toBeNull();
+    const base = "https://stan.store/ana?code=";
+    const atLimit = base + "a".repeat(LINK_MAX - base.length);
+    expect(cleanLink(atLimit, { keepQuery: true })).toBe(atLimit);
+    expect(cleanLink(`${atLimit}a`, { keepQuery: true })).toBeNull();
   });
 
   it("leaves an honest link as it is", () => {

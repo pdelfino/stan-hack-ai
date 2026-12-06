@@ -42,20 +42,20 @@ const SIGNATURE = /^[A-Za-z0-9_-]{22}$/;
 const MAX_CODE_LENGTH = 120;
 
 const encoder = new TextEncoder();
-const keys = new Map<string, Promise<CryptoKey>>();
+/** Imported keys, kept between requests. A finished key, never a promise: a promise belongs to the request that made it. */
+const keys = new Map<string, CryptoKey>();
 
-function keyFor(secret: string): Promise<CryptoKey> {
+async function keyFor(secret: string): Promise<CryptoKey> {
   // The message never carries the secret.
-  if (typeof secret !== "string" || secret === "") return Promise.reject(new Error("CODE_SECRET is not set"));
+  if (typeof secret !== "string" || secret === "") throw new Error("CODE_SECRET is not set");
   let key = keys.get(secret);
   if (!key) {
-    if (keys.size >= 8) keys.clear();
-    key = crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
       "sign",
       "verify",
     ]);
+    if (keys.size >= 8) keys.clear();
     keys.set(secret, key);
-    key.catch(() => keys.delete(secret));
   }
   return key;
 }

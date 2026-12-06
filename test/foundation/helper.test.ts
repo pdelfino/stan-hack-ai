@@ -51,6 +51,56 @@ describe("makeApp", () => {
   it("fails loudly when a test reaches the network", async () => {
     const app = await makeApp();
     expect(() => app.outbound.handler("https://openrouter.ai/api/v1/chat/completions")).toThrow(/reached the network \(openrouter\.ai\)/);
+    await expect(app.deps.fetch("https://openrouter.ai/api/v1/chat/completions")).rejects.toThrow(/reached the network/);
+  });
+
+  it("gives the app the clock of the test, not the clock of the machine", async () => {
+    const app = await makeApp();
+    expect(app.deps.now()).toBe(1_800_000_000);
+    app.clock.now += 3600;
+    expect(app.deps.now()).toBe(1_800_003_600);
+  });
+
+  it("answers the app's outbound requests with the handler of the test", async () => {
+    const app = await makeApp();
+    const seen: Array<{ url: string; method: string | undefined }> = [];
+    app.outbound.handler = (url, init) => {
+      seen.push({ url, method: init?.method });
+      return new Response("from the test", { status: 203 });
+    };
+    const res = await app.deps.fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST" });
+    expect(res.status).toBe(203);
+    expect(await res.text()).toBe("from the test");
+    await app.deps.fetch(new URL("https://stan.store/ana"));
+    await app.deps.fetch(new Request("https://github.com/ana"));
+    expect(seen).toEqual([
+      { url: "https://openrouter.ai/api/v1/chat/completions", method: "POST" },
+      { url: "https://stan.store/ana", method: undefined },
+      { url: "https://github.com/ana", method: undefined },
+    ]);
+  });
+
+  it("gives the app the same database, environment and clock that the test holds", async () => {
+    const app = await makeApp();
+    expect(app.deps.db).toBe(app.db);
+    expect(app.deps.env).toBe(app.env);
+  });
+
+  it("finishes the work handed to waitUntil before request returns, and survives its failure", async () => {
+    const app = await makeApp();
+    let finished = false;
+    app.deps.waitUntil(
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          finished = true;
+          resolve();
+        }, 20);
+      }),
+    );
+    app.deps.waitUntil(Promise.reject(new Error("background work failed")));
+    const res = await app.request("/");
+    expect(res.status).toBe(200);
+    expect(finished).toBe(true);
   });
 });
 

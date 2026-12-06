@@ -299,8 +299,8 @@ export const APP_JS: string = `
   }
 
   // Back on the tab, or back with the browser's back button: refresh at once, since a code may be old.
+  // Each turn checks for itself whether the tab is hidden.
   function wake() {
-    if (document.hidden) return;
     var all = wakers.slice();
     for (var i = 0; i < all.length; i++) all[i]();
   }

@@ -301,16 +301,33 @@ describe("qrBlock and qrSvg", () => {
   });
 
   it("qrSvg reads text as UTF-8", () => {
-    const bytes = (text: string) => {
-      let binary = "";
-      for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
-      return binary;
+    /** The dark modules of the code for these bytes (one character, one byte), as "row,col". */
+    const darkModules = (data: string): string[] => {
+      const code = qrcode(0, "M");
+      code.addData(data, "Byte");
+      code.make();
+      const dark: string[] = [];
+      for (let row = 0; row < code.getModuleCount(); row++) {
+        for (let col = 0; col < code.getModuleCount(); col++) if (code.isDark(row, col)) dark.push(`${row},${col}`);
+      }
+      return dark.sort();
     };
-    const expected = qrcode(0, "M");
-    expected.addData(bytes("café 🙂"), "Byte");
-    expected.make();
-    expect(qrSvg("café 🙂").value).toContain(`viewBox="0 0 ${expected.getModuleCount() + 8} `);
-    expect(qrSvg("café 🙂")).toBeInstanceOf(SafeHtml);
+    const drawnModules = (svg: string): string[] => {
+      const drawn: string[] = [];
+      const path = svg.match(/<path d="([^"]+)"/)?.[1] ?? "";
+      for (const run of path.matchAll(/M(\d+) (\d+)h(\d+)v1h-\d+z/g)) {
+        const [x, y, length] = run.slice(1).map(Number) as [number, number, number];
+        for (let i = 0; i < length; i++) drawn.push(`${y - 4},${x - 4 + i}`);
+      }
+      return drawn.sort();
+    };
+    const text = "café 🙂 São Paulo";
+    let utf8 = "";
+    for (const byte of new TextEncoder().encode(text)) utf8 += String.fromCharCode(byte);
+    expect(drawnModules(qrSvg(text).value)).toEqual(darkModules(utf8));
+    // The same text taken one character for one byte is another code: the test can tell the two apart.
+    expect(darkModules(text)).not.toEqual(darkModules(utf8));
+    expect(qrSvg(text)).toBeInstanceOf(SafeHtml);
   });
 });
 

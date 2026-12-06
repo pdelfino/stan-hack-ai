@@ -138,6 +138,15 @@ describe("cleanLink", () => {
     expect(cleanLink(`${atLimit}a`)).toBeNull();
   });
 
+  it("refuses a typed link longer than the limit, even one that would shrink under it", () => {
+    const path = "a".repeat(LINK_MAX - "https://github.com/".length);
+    const typed = `https://github.com:443/${path}`;
+    expect(typed.length).toBe(LINK_MAX + 4);
+    expect(new URL(typed).href.length).toBe(LINK_MAX);
+    expect(cleanLink(typed)).toBeNull();
+    expect(cleanLink(`https://github.com/${path}`)).toBe(`https://github.com/${path}`);
+  });
+
   it("refuses a link that grows past the limit once it is normalized", () => {
     const short = `instagram.com/${"a".repeat(LINK_MAX - "instagram.com/".length)}`;
     expect(short.length).toBe(LINK_MAX);

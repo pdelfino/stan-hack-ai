@@ -22,6 +22,7 @@
 //   roomMap(nodes, edges)                   The map of a room as SVG: one dot per person, one line per pair. A root is drawn in red.
 //   formatDate(seconds), formatTime(seconds)    "6 December 2026" and "19:42", Toronto time. Plain strings: put them in h.
 //   An href or action must be a path of this app ("/e/abc") or an http(s) URL. Anything else becomes "#".
+//   To send a page: respondHtml, errorPage, redirect and readForm, in src/lib/http.ts. To test one: makeApp() in test/helpers/app.ts.
 //
 // Classes:
 //   .stack        Children one under the other with even space. Add "tight" for less space, "loose" for more.

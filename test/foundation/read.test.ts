@@ -59,6 +59,14 @@ describe("listCountingStamps", () => {
     expect(await listCountingStamps(app.db, ana.id, app.clock.now)).toEqual([]);
   });
 
+  it("leaves out a stamp that has an expiry but was never completed", async () => {
+    const { app, ana, bruno, event } = await room();
+    const stamp = await app.addStamp(event.id, ana.id, bruno.id, { completed: false });
+    await app.db.run("UPDATE stamps SET a_ok_at = ?, expires_at = ? WHERE id = ?", app.clock.now, app.clock.now + STAMP_TTL_SECONDS, stamp.id);
+    expect(await listCountingStamps(app.db, ana.id, app.clock.now)).toEqual([]);
+    expect(await listCountingStamps(app.db, bruno.id, app.clock.now)).toEqual([]);
+  });
+
   it("counts a stamp until the second before it expires", async () => {
     const { app, ana, bruno, event } = await room();
     const stamp = await app.addStamp(event.id, ana.id, bruno.id);

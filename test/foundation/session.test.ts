@@ -163,9 +163,16 @@ describe("createPerson and personFromRequest", () => {
     }
   });
 
-  it("a failure that is not a taken slug is not swallowed", async () => {
+  it("a failure that is not a taken slug is not swallowed, and not tried again", async () => {
     const app = await makeApp();
+    const run = app.db.run.bind(app.db);
+    let writes = 0;
+    app.db.run = (sql, ...params) => {
+      writes += 1;
+      return run(sql, ...params);
+    };
     await expect(createPerson(ctxOf(app), { name: null as unknown as string, publicUrl: null })).rejects.toThrow(/NOT NULL/);
+    expect(writes).toBe(1);
     expect(await app.db.all("SELECT id FROM people")).toEqual([]);
   });
 });

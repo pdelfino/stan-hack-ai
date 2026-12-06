@@ -26,6 +26,11 @@ export interface TestApp {
   /** A fresh in-memory SQLite database (sql.js) with every file of migrations/ applied in name order and foreign keys on. */
   db: Db;
   env: Env;
+  /**
+   * What request() hands to handle(): env, db, the clock as now(), fetch through outbound.handler, waitUntil.
+   * For a test of a function that takes these instead of a request.
+   */
+  deps: Deps;
   /** The clock, in seconds. Tests move it: app.clock.now += 60. Starts at 1_800_000_000. */
   clock: { now: number };
   /** Answers the app's outbound requests. The default throws, so a test that reaches the network fails loudly. */
@@ -144,6 +149,7 @@ export async function makeApp(): Promise<TestApp> {
   return {
     db,
     env,
+    deps,
     clock,
     outbound,
 

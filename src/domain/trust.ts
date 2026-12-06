@@ -149,11 +149,24 @@ export async function confirmersOf(db: Db, personId: string, now: number): Promi
  * have is the number of different confirmers, need is CONFIRMATIONS_FOR_MET.
  */
 export async function badgeState(db: Db, person: Person, now: number): Promise<BadgeState> {
-  const have = (await confirmersOf(db, person.id, now)).length;
+  return (await badgeWithConfirmers(db, person, now)).badge;
+}
+
+/**
+ * badgeState and the confirmersOf it was counted from, read once. For a page that needs both (the profile page says
+ * when a host confirmed the person at the door) without reading the confirmers twice. Three queries.
+ */
+export async function badgeWithConfirmers(
+  db: Db,
+  person: Person,
+  now: number,
+): Promise<{ badge: BadgeState; confirmers: Confirmer[] }> {
+  const confirmers = await confirmersOf(db, person.id, now);
+  const have = confirmers.length;
   const need = CONFIRMATIONS_FOR_MET;
   const flagged = await db.first<{ person_id: string }>("SELECT person_id FROM flags WHERE person_id = ?", person.id);
-  if (person.removed_at !== null || flagged !== null) return { state: "review", have, need };
-  return { state: have >= need ? "met" : "pending", have, need };
+  if (person.removed_at !== null || flagged !== null) return { badge: { state: "review", have, need }, confirmers };
+  return { badge: { state: have >= need ? "met" : "pending", have, need }, confirmers };
 }
 
 /**

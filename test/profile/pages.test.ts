@@ -102,13 +102,15 @@ describe("GET /p/:slug, where the trust comes from", () => {
     const { app, host, ana, event } = await room();
     await app.addStamp(event.id, host.id, ana.id);
     const text = visibleText((await page(app, `/p/${ana.slug}`)).html);
-    expect(text).toContain("1 step from a host.");
+    expect(text).toContain("1 step from a host, through stamps.");
     expect(text).toContain(`Last ${CLAIM}: ${formatDate(app.clock.now)}, ${event.title}, ${event.city}.`);
   });
 
-  it("says there is no path when there is none", async () => {
+  it("says nothing about steps when no stamp links the person to a host", async () => {
     const { app, ana } = await room();
-    expect(visibleText((await page(app, `/p/${ana.slug}`)).html)).toContain("No path to a host yet.");
+    const text = visibleText((await page(app, `/p/${ana.slug}`)).html);
+    expect(text).not.toContain("No path");
+    expect(text).not.toMatch(/steps? from a host/);
   });
 
   it("tells a viewer who met the person when and where", async () => {
@@ -161,8 +163,8 @@ describe("GET /p/:slug, where the trust comes from", () => {
     // The two lines that may carry a number: the steps from a host and the date of the last meeting.
     const lastLine = `Last ${CLAIM}: ${formatDate(app.clock.now)}, ${event.title}, ${event.city}.`;
     expect(text).toContain(lastLine);
-    expect(text).toContain("2 steps from a host.");
-    const rest = text.replace(lastLine, "").replace("2 steps from a host.", "").replace(BADGE_MEANING, "");
+    expect(text).toContain("2 steps from a host, through stamps.");
+    const rest = text.replace(lastLine, "").replace("2 steps from a host, through stamps.", "").replace(BADGE_MEANING, "");
     expect(rest).not.toMatch(/\d/);
     expect(rest).not.toMatch(/\b(one|two|three|four)\b/i);
   });
@@ -225,7 +227,92 @@ describe("GET /p/:slug, where the trust comes from", () => {
   });
 });
 
+describe("GET /p/:slug, the door and the stamps to a host", () => {
+  const door = (name: string): string => `A host checked ${name} in at the door.`;
+
+  it("a guest with the door and a stamp with another guest has the badge, the door sentence and no No path", async () => {
+    const { app, host, ana, bruno, event, cookies } = await room();
+    await app.addStamp(event.id, ana.id, bruno.id);
+    const stranger = await app.addPerson({ name: "Zora" });
+    for (const as of [undefined, stranger.cookie, cookies.bruno, cookies.ana]) {
+      const { html } = await page(app, `/p/${ana.slug}`, as);
+      const text = visibleText(html);
+      expect(html).toContain("badge-met");
+      expect(text.split(door(ana.name)).length).toBe(2);
+      expect(text).not.toContain("No path");
+      expect(text).not.toMatch(/steps? from a host/);
+      if (as !== cookies.ana) expect(text).not.toContain(host.name);
+    }
+  });
+
+  it("the same guest after a stamp with the host is 1 step from a host, through stamps", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    await app.addStamp(event.id, ana.id, bruno.id);
+    await app.addStamp(event.id, ana.id, host.id);
+    const text = visibleText((await page(app, `/p/${ana.slug}`)).html);
+    expect(text).toContain("1 step from a host, through stamps.");
+    expect(text).not.toContain("No path");
+  });
+
+  it("two steps say steps, plural", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    await app.addStamp(event.id, ana.id, bruno.id);
+    await app.addStamp(event.id, bruno.id, host.id);
+    expect(visibleText((await page(app, `/p/${ana.slug}`)).html)).toContain("2 steps from a host, through stamps.");
+  });
+
+  it("a guest whose check-in the host removed has no door sentence", async () => {
+    const { app, ana, event } = await room();
+    await app.db.run(
+      "UPDATE checkins SET removed_at = ? WHERE event_id = ? AND person_id = ?",
+      app.clock.now,
+      event.id,
+      ana.id,
+    );
+    expect(visibleText((await page(app, `/p/${ana.slug}`)).html)).not.toContain("at the door");
+  });
+
+  it("a guest whose door was the door of a host the operator removed has no door sentence", async () => {
+    const { app, host, ana } = await room();
+    await app.db.run("UPDATE people SET removed_at = ? WHERE id = ?", app.clock.now, host.id);
+    expect(visibleText((await page(app, `/p/${ana.slug}`)).html)).not.toContain("at the door");
+  });
+
+  it("a host's page is unchanged: trust starts here, no door sentence, no steps through stamps", async () => {
+    const { app, host, ana, event, cookies } = await room();
+    await app.addStamp(event.id, ana.id, host.id);
+    for (const as of [undefined, cookies.ana, cookies.host]) {
+      const text = visibleText((await page(app, `/p/${host.slug}`, as)).html);
+      expect(text).toContain("A host: trust starts here.");
+      expect(text).not.toContain("at the door");
+      expect(text).not.toContain("through stamps");
+    }
+  });
+
+  it("escapes a script in the name inside the door sentence", async () => {
+    const { app, ana } = await room();
+    await app.db.run("UPDATE people SET name = ? WHERE id = ?", "<script>alert(1)</script>", ana.id);
+    const html = (await page(app, `/p/${ana.slug}`)).html;
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).toContain("A host checked &lt;script&gt;alert(1)&lt;/script&gt; in at the door.");
+  });
+});
+
 describe("GET /me", () => {
+  const noChain =
+    "No chain of stamps links you to a host yet. Stamp with the host, or with someone the host has stamped with.";
+
+  it("says what to do only when I am not a host and no chain of stamps links me to a host", async () => {
+    const { app, host, ana, bruno, event, cookies } = await room();
+    expect(visibleText((await page(app, "/me", cookies.ana)).html)).toContain(noChain);
+    await app.addStamp(event.id, ana.id, bruno.id);
+    expect(visibleText((await page(app, "/me", cookies.ana)).html)).toContain(noChain);
+    expect(visibleText((await page(app, "/me", cookies.host)).html)).not.toContain(noChain);
+    await app.addStamp(event.id, bruno.id, host.id);
+    expect(visibleText((await page(app, "/me", cookies.ana)).html)).not.toContain(noChain);
+    expect(visibleText((await page(app, "/me", cookies.bruno)).html)).not.toContain(noChain);
+  });
+
   it("without a session says how to get one", async () => {
     const { app } = await room();
     const { status, html } = await page(app, "/me");

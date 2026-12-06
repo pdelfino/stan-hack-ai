@@ -20,6 +20,7 @@ import { cleanLink, cleanName, cleanTitle } from "../lib/validate";
 import type { Ctx, EventRow, Handler } from "../types";
 import { h, type SafeHtml } from "../ui/html";
 import {
+  countdownLine,
   field,
   formatDate,
   formatTime,
@@ -178,7 +179,7 @@ async function codeFragment(ctx: Ctx, event: EventRow): Promise<SafeHtml> {
   if (!isEventOpen(event, now)) return h`<p class="notice">${CLOSED_LINE}</p>`;
   const code = await signCode(ctx.env.CODE_SECRET, { kind: "checkin", eventId: event.id, personId: "", iat: currentStep(now) });
   const url = `${ctx.origin}/c/${code}`;
-  return h`<div class="stack tight">${qrBlock(qrSvg(url), SCAN_LINE)}<p class="small muted"><a href="${url}">Or open this link</a></p></div>`;
+  return h`<div class="stack tight">${qrBlock(qrSvg(url), SCAN_LINE)}${countdownLine(now)}<p class="small muted"><a href="${url}">Or open this link</a></p></div>`;
 }
 
 function firstName(name: string): string {

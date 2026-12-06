@@ -350,6 +350,33 @@ describe("a host decides about their own room", () => {
   });
 });
 
+describe("a guest the host removed at the door", () => {
+  it("keeps a row the host's button can clear, and the button shows for it", async () => {
+    const app = await makeApp();
+    const a = await buildRoom(app, { honest: 15, ring: 5 });
+    const b = await buildRoom(app, { honest: 15, ring: 5, ringName: "Group" });
+    await setFlag(app, b.honest[0]!.id); // a row of a person who never checked in to A
+
+    await detect(app, a.event.id, a.host.cookie);
+    const gone = a.ring[0]!;
+    expect(await flaggedIds(app)).toContain(gone.id);
+
+    // The host removes the guest at the door: no longer in the list, but the stale row shows the button.
+    await app.db.run("UPDATE checkins SET removed_at = ? WHERE event_id = ? AND person_id = ?", app.clock.now, a.event.id, gone.id);
+    expect((await liveRanking(app.db, app.clock.now)).suspects.map((s) => s.id)).not.toContain(gone.id);
+    const { html } = await fragment(app, a.event.id, a.host.cookie);
+    expect(itemOf(html, gone.name)).toBe("");
+    expect(html).toContain(DETECT_BUTTON);
+
+    const counter = countQueries(app);
+    expect((await detect(app, a.event.id, a.host.cookie)).status).toBe(303);
+    expect(counter.maxParams()).toBeLessThanOrEqual(100);
+    // Gone from the table; the rest of A's group still flagged; B's hand-set row kept; B's group never written by A.
+    expect(await flaggedIds(app)).toEqual(sorted([...a.ring.slice(1).map((p) => p.id), b.honest[0]!.id]));
+    expect((await fragment(app, a.event.id, a.host.cookie)).html).not.toContain(DETECT_BUTTON);
+  });
+});
+
 describe("a host with no stamp in the room", () => {
   async function hostWithoutStamps(app: TestApp) {
     const host = await app.addPerson({ name: "Hana Host", root: true });

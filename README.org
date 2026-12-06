@@ -12,7 +12,7 @@ The name comes from the apostle Thomas (John 20:24-29). He was not in the room w
 
 Thomas records one thing: that two people met in person, at an event with a host. A person confirmed by two different people gets the badge M.E.T. (Met, at an Event, by Two). After a meeting, each person gets a link to send to friends. That is how a creator reaches new people through the people she already met.
 
-- Try it: https://thomas.pdelfino.workers.dev
+- Try it: https://pedrodelfino.com/thomas (the short link; it leads to https://thomas.pdelfino.workers.dev)
 - The detector at work, on a made-up room: https://thomas.pdelfino.workers.dev/lab
 - What a stamp says, and what it does not: https://thomas.pdelfino.workers.dev/about
 - The plan and the log of the build: [[https://github.com/pdelfino/stan-hack-ai/issues/1][issue #1]]

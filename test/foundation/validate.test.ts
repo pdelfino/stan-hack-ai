@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import { ALLOWED_LINK_HOSTS, LINK_MAX, NAME_MAX, NOTE_MAX, TITLE_MAX } from "../../src/config";
+import { cleanLink, cleanName, cleanNote, cleanTitle } from "../../src/lib/validate";
+
+describe("cleanName", () => {
+  it("trims and collapses the spaces inside", () => {
+    expect(cleanName("  Ana   Souza  ")).toBe("Ana Souza");
+  });
+
+  it("turns tabs and line breaks into one space", () => {
+    expect(cleanName("Ana\tSouza\r\nLima")).toBe("Ana Souza Lima");
+  });
+
+  it("removes control characters", () => {
+    expect(cleanName("An\u0000a\u0007 So\u001buza\u007f")).toBe("Ana Souza");
+  });
+
+  it("removes the marks that reorder or hide text", () => {
+    expect(cleanName("Ana‮ Souza​")).toBe("Ana Souza");
+    expect(cleanName("⁦Ana⁩")).toBe("Ana");
+  });
+
+  it("keeps accents and emoji", () => {
+    expect(cleanName("João Délfino 🙂")).toBe("João Délfino 🙂");
+  });
+
+  it("is null when nothing is left", () => {
+    expect(cleanName("")).toBeNull();
+    expect(cleanName("   \t\n ")).toBeNull();
+    expect(cleanName("\u0000​")).toBeNull();
+    expect(cleanName(undefined)).toBeNull();
+  });
+
+  it("accepts a name at the limit and refuses one character more", () => {
+    expect(cleanName("a".repeat(NAME_MAX))).toBe("a".repeat(NAME_MAX));
+    expect(cleanName("a".repeat(NAME_MAX + 1))).toBeNull();
+  });
+
+  it("measures the name after cleaning it", () => {
+    expect(cleanName(`  ${"a".repeat(NAME_MAX)}  `)).toBe("a".repeat(NAME_MAX));
+  });
+
+  it("does not cut a long name short: it refuses it", () => {
+    expect(cleanName(`${"a".repeat(NAME_MAX)} and more`)).toBeNull();
+  });
+
+  it("is null for anything that is not text", () => {
+    expect(cleanName(42 as unknown as string)).toBeNull();
+    expect(cleanName(null as unknown as string)).toBeNull();
+  });
+});
+
+describe("cleanTitle", () => {
+  it("cleans like a name", () => {
+    expect(cleanTitle("  HackAI \n Toronto ")).toBe("HackAI Toronto");
+    expect(cleanTitle(" ")).toBeNull();
+  });
+
+  it("accepts a title at the limit and refuses one character more", () => {
+    expect(TITLE_MAX).toBeGreaterThan(NAME_MAX);
+    expect(cleanTitle("t".repeat(TITLE_MAX))).toBe("t".repeat(TITLE_MAX));
+    expect(cleanTitle("t".repeat(TITLE_MAX + 1))).toBeNull();
+  });
+});
+
+describe("cleanNote", () => {
+  it("trims, keeps single spaces and removes control characters", () => {
+    expect(cleanNote("  She fixed\n\nmy   bike\u0000 in an hour.  ")).toBe("She fixed my bike in an hour.");
+  });
+
+  it("is null when empty", () => {
+    expect(cleanNote("")).toBeNull();
+    expect(cleanNote(undefined)).toBeNull();
+  });
+
+  it("accepts a note at the limit and refuses one character more", () => {
+    expect(cleanNote("n".repeat(NOTE_MAX))).toBe("n".repeat(NOTE_MAX));
+    expect(cleanNote("n".repeat(NOTE_MAX + 1))).toBeNull();
+  });
+
+  it("leaves markup as text: escaping is the job of the h template", () => {
+    expect(cleanNote("<b>bold</b> & more")).toBe("<b>bold</b> & more");
+  });
+});
+
+describe("cleanLink", () => {
+  it.each([
+    ["https://stan.store/ana", "https://stan.store/ana"],
+    ["instagram.com/ana", "https://instagram.com/ana"],
+    ["https://www.instagram.com/ana", "https://www.instagram.com/ana"],
+    ["  https://github.com/ana  ", "https://github.com/ana"],
+    ["HTTPS://GitHub.com/Ana", "https://github.com/Ana"],
+    ["x.com/ana", "https://x.com/ana"],
+    ["https://ana.substack.com/p/hello?utm=1#top", "https://ana.substack.com/p/hello?utm=1#top"],
+    ["linktr.ee/ana", "https://linktr.ee/ana"],
+    ["https://github.com:443/ana", "https://github.com/ana"],
+  ])("accepts %s", (input, expected) => {
+    expect(cleanLink(input)).toBe(expected);
+  });
+
+  it.each([
+    ["plain http", "http://instagram.com/ana"],
+    ["an allowed name used as a subdomain of another site", "https://instagram.com.evil.io/x"],
+    ["an allowed name at the end of another name", "https://evilinstagram.com/x"],
+    ["a name that only ends like x.com", "https://netflix.com/x"],
+    ["javascript", "javascript:alert(1)"],
+    ["javascript in capitals", "JavaScript:alert(1)"],
+    ["data", "data:text/html,<script>alert(1)</script>"],
+    ["credentials", "https://user:pw@github.com/x"],
+    ["a user name", "https://user@github.com/x"],
+    ["an allowed name as the user name of another site", "https://github.com@evil.io/x"],
+    ["the same without a scheme", "github.com@evil.io/x"],
+    ["a port", "https://github.com:8443/x"],
+    ["a port without a scheme", "github.com:8443/x"],
+    ["a host outside the list", "https://example.com/ana"],
+    ["a host that ends with a dot", "https://instagram.com./ana"],
+    ["a look-alike letter", "https://ínstagram.com/ana"],
+    ["a space inside", "https://instagram.com/a na"],
+    ["a line break inside", "https://instagram.com/ana\nx"],
+    ["a tab inside the scheme", "java\tscript:alert(1)"],
+    ["a backslash", "https://instagram.com\\@evil.io/x"],
+    ["two slashes that lead to another site", "//evil.io/instagram.com"],
+    ["ftp", "ftp://github.com/x"],
+    ["mail", "mailto:ana@github.com"],
+    ["only a scheme", "https://"],
+    ["an address made of numbers", "https://192.168.0.1/x"],
+    ["nothing", ""],
+    ["only spaces", "   "],
+  ])("refuses %s", (_what, input) => {
+    expect(cleanLink(input)).toBeNull();
+  });
+
+  it("refuses a link longer than the limit", () => {
+    const base = "https://instagram.com/";
+    const atLimit = base + "a".repeat(LINK_MAX - base.length);
+    expect(atLimit.length).toBe(LINK_MAX);
+    expect(cleanLink(atLimit)).toBe(atLimit);
+    expect(cleanLink(`${atLimit}a`)).toBeNull();
+  });
+
+  it("refuses a link that grows past the limit once it is normalized", () => {
+    const short = `instagram.com/${"a".repeat(LINK_MAX - "instagram.com/".length)}`;
+    expect(short.length).toBe(LINK_MAX);
+    expect(cleanLink(short)).toBeNull();
+  });
+
+  it("is null for undefined and for anything that is not text", () => {
+    expect(cleanLink(undefined)).toBeNull();
+    expect(cleanLink({} as unknown as string)).toBeNull();
+  });
+
+  it("accepts every host of the list, with and without a subdomain, and always gives https", () => {
+    for (const host of ALLOWED_LINK_HOSTS) {
+      expect(cleanLink(`${host}/ana`)).toBe(`https://${host}/ana`);
+      expect(cleanLink(`https://www.${host}/ana`)).toBe(`https://www.${host}/ana`);
+      expect(cleanLink(`https://${host}.example.org/ana`)).toBeNull();
+      expect(cleanLink(`https://not${host}/ana`)).toBeNull();
+    }
+  });
+
+  it("what it returns is safe to clean again", () => {
+    for (const input of ["instagram.com/ana", "HTTPS://GitHub.com/Ana?x=1", "stan.store"]) {
+      const once = cleanLink(input);
+      expect(once).not.toBeNull();
+      expect(cleanLink(once ?? undefined)).toBe(once);
+    }
+  });
+});

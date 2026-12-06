@@ -153,10 +153,11 @@ final class NearMeasurer: NSObject, ObservableObject {
             guard let self else { return }
             let outcome = await self.client.sendDistance(stamp: stamp, cm: cm)
             guard asked == self.generation else { return }
+            // The value counts as sent only once the server took it.
             switch outcome {
-            case .ok: break
+            case .ok: self.tracker.sendSucceeded(cm)
             case .stop: self.stopQuietly()
-            case .later: self.tracker.sendFailed()
+            case .later: self.tracker.sendFailed(cm)
             }
         }
     }
@@ -204,8 +205,9 @@ final class NearMeasurer: NSObject, ObservableObject {
 
     // MARK: delegate work, on the main queue
 
-    fileprivate func received(_ objects: [NINearbyObject]) {
-        guard session != nil, let metres = objects.compactMap(\.distance).first else { return }
+    /// A reading counts only when it comes from the current session, never from one already replaced.
+    fileprivate func received(_ objects: [NINearbyObject], from updating: NISession) {
+        guard updating === session, let metres = objects.compactMap(\.distance).first else { return }
         if let cm = tracker.add(metres: Double(metres)) { sendDistance(cm) }
         if let cm = tracker.latestCm { state = .apart(cm: cm) }
     }
@@ -213,6 +215,14 @@ final class NearMeasurer: NSObject, ObservableObject {
     fileprivate func suspensionEnded(_ ended: NISession) {
         guard ended === session, let config = ended.configuration else { return }
         ended.run(config)
+    }
+
+    /// The other phone was lost. After a timeout (its app was away for a moment) the session runs again
+    /// with the same configuration, as in Apple's sample. When the other phone ended its session, nothing:
+    /// its new token reaches this phone through the poll.
+    fileprivate func removed(from removing: NISession, reason: NINearbyObject.RemovalReason) {
+        guard reason == .timeout, removing === session, let config = removing.configuration else { return }
+        removing.run(config)
     }
 
     fileprivate func invalidated(_ gone: NISession, error: Error) {
@@ -229,7 +239,15 @@ final class NearMeasurer: NSObject, ObservableObject {
 
 extension NearMeasurer: NISessionDelegate {
     nonisolated func session(_ session: NISession, didUpdate nearbyObjects: [NINearbyObject]) {
-        MainActor.assumeIsolated { self.received(nearbyObjects) }
+        MainActor.assumeIsolated { self.received(nearbyObjects, from: session) }
+    }
+
+    nonisolated func session(
+        _ session: NISession,
+        didRemove nearbyObjects: [NINearbyObject],
+        reason: NINearbyObject.RemovalReason
+    ) {
+        MainActor.assumeIsolated { self.removed(from: session, reason: reason) }
     }
 
     nonisolated func sessionWasSuspended(_ session: NISession) {

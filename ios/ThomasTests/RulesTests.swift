@@ -1,5 +1,6 @@
 // The rules of the app that need no hardware. No test touches the network.
 
+import WebKit
 import XCTest
 @testable import Thomas
 
@@ -201,7 +202,11 @@ final class DistanceTrackerTests: XCTestCase {
         var tracker = DistanceTracker()
         let sent = [0.42, 3.0, 0.40, 0.438, 0.41].map { tracker.add(metres: $0) }
         XCTAssertEqual(sent, [nil, nil, nil, nil, 42])
+        XCTAssertEqual(tracker.inFlightCm, [42])
+        XCTAssertNil(tracker.sentCm)
+        tracker.sendSucceeded(42)
         XCTAssertEqual(tracker.sentCm, 42)
+        XCTAssertTrue(tracker.inFlightCm.isEmpty)
     }
 
     func testRoundingIsToTheNearestCentimetre() {
@@ -212,7 +217,9 @@ final class DistanceTrackerTests: XCTestCase {
 
     func testASimilarDistanceIsNotSentAgain() {
         var tracker = DistanceTracker()
-        for _ in 0 ..< 5 { _ = tracker.add(metres: 1.0) }
+        for _ in 0 ..< 4 { _ = tracker.add(metres: 1.0) }
+        XCTAssertEqual(tracker.add(metres: 1.0), 100)
+        tracker.sendSucceeded(100)
         for _ in 0 ..< 10 { XCTAssertNil(tracker.add(metres: 0.81)) }
         XCTAssertEqual(tracker.latestCm, 81)
         XCTAssertEqual(tracker.sentCm, 100)
@@ -230,6 +237,9 @@ final class DistanceTrackerTests: XCTestCase {
         let later = (0 ..< 5).map { _ in tracker.add(metres: 0.8) }
         // The median of the last five reaches 80 on the third reading of 0.8.
         XCTAssertEqual(later, [nil, nil, 80, nil, nil])
+        XCTAssertEqual(tracker.inFlightCm, [100, 80])
+        tracker.sendSucceeded(100)
+        tracker.sendSucceeded(80)
         XCTAssertEqual(tracker.sentCm, 80)
     }
 
@@ -237,9 +247,83 @@ final class DistanceTrackerTests: XCTestCase {
         var tracker = DistanceTracker()
         for _ in 0 ..< 4 { _ = tracker.add(metres: 0.6) }
         XCTAssertEqual(tracker.add(metres: 0.6), 60)
-        tracker.sendFailed()
+        tracker.sendFailed(60)
         XCTAssertNil(tracker.sentCm)
+        XCTAssertTrue(tracker.inFlightCm.isEmpty)
         XCTAssertEqual(tracker.add(metres: 0.6), 60)
+    }
+
+    func testAValueInFlightHoldsBackASimilarOne() {
+        var tracker = DistanceTracker()
+        for _ in 0 ..< 4 { _ = tracker.add(metres: 1.0) }
+        XCTAssertEqual(tracker.add(metres: 1.0), 100)
+        // No answer yet: 100 is in flight, and a reading less than 20 cm better does not go.
+        for _ in 0 ..< 5 { XCTAssertNil(tracker.add(metres: 0.9)) }
+        XCTAssertEqual(tracker.bestCm, 100)
+    }
+
+    func testTwoOverlappingSendsThatBothFailLeaveNothingSent() {
+        var tracker = DistanceTracker()
+        for _ in 0 ..< 5 { _ = tracker.add(metres: 1.0) }
+        let later = (0 ..< 5).map { _ in tracker.add(metres: 0.8) }
+        XCTAssertEqual(later, [nil, nil, 80, nil, nil])
+        // Both answers come back failed, in either order.
+        tracker.sendFailed(80)
+        tracker.sendFailed(100)
+        XCTAssertNil(tracker.sentCm)
+        XCTAssertNil(tracker.bestCm)
+        // Neither value reached the server: the next median goes.
+        XCTAssertEqual(tracker.add(metres: 0.8), 80)
+    }
+
+    func testTheOrderOfTwoFailuresDoesNotMatter() {
+        var tracker = DistanceTracker()
+        for _ in 0 ..< 5 { _ = tracker.add(metres: 1.0) }
+        for _ in 0 ..< 3 { _ = tracker.add(metres: 0.8) }
+        tracker.sendFailed(100)
+        XCTAssertEqual(tracker.bestCm, 80)
+        tracker.sendFailed(80)
+        XCTAssertNil(tracker.bestCm)
+    }
+
+    func testASuccessThenAFailureKeepsTheValueTheServerTook() {
+        var tracker = DistanceTracker()
+        for _ in 0 ..< 5 { _ = tracker.add(metres: 1.0) }
+        let later = (0 ..< 5).map { _ in tracker.add(metres: 0.8) }
+        XCTAssertEqual(later, [nil, nil, 80, nil, nil])
+        tracker.sendSucceeded(100)
+        tracker.sendFailed(80)
+        XCTAssertEqual(tracker.sentCm, 100)
+        XCTAssertTrue(tracker.inFlightCm.isEmpty)
+        // 80 never reached the server: the next median 20 cm under 100 goes again.
+        XCTAssertEqual(tracker.add(metres: 0.8), 80)
+    }
+
+    func testAFailureThenASuccessKeepsTheValueTheServerTook() {
+        var tracker = DistanceTracker()
+        for _ in 0 ..< 5 { _ = tracker.add(metres: 1.0) }
+        for _ in 0 ..< 3 { _ = tracker.add(metres: 0.8) }
+        tracker.sendFailed(100)
+        tracker.sendSucceeded(80)
+        XCTAssertEqual(tracker.sentCm, 80)
+        XCTAssertNil(tracker.add(metres: 0.8))
+    }
+
+    func testTheSmallestValueTakenStaysSentWhateverTheOrderOfTheAnswers() {
+        // The server keeps the smallest value too.
+        var tracker = DistanceTracker()
+        for _ in 0 ..< 5 { _ = tracker.add(metres: 1.0) }
+        for _ in 0 ..< 3 { _ = tracker.add(metres: 0.8) }
+        tracker.sendSucceeded(80)
+        tracker.sendSucceeded(100)
+        XCTAssertEqual(tracker.sentCm, 80)
+    }
+
+    func testAnAnswerForAValueNotInFlightChangesNothingInFlight() {
+        var tracker = DistanceTracker()
+        for _ in 0 ..< 5 { _ = tracker.add(metres: 1.0) }
+        tracker.sendFailed(55)
+        XCTAssertEqual(tracker.inFlightCm, [100])
     }
 
     func testBadReadingsAreIgnored() {
@@ -255,6 +339,72 @@ final class DistanceTrackerTests: XCTestCase {
         for _ in 0 ..< 4 { _ = tracker.add(metres: 150) }
         XCTAssertNil(tracker.add(metres: 150))
         XCTAssertEqual(tracker.latestCm, 15_000)
+    }
+}
+
+final class LoadErrorTests: XCTestCase {
+    func testACancelledLoadIsNoFailure() {
+        XCTAssertFalse(LoadError.isFailure(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+        XCTAssertFalse(LoadError.isFailure(domain: NSURLErrorDomain, code: -999))
+    }
+
+    func testALoadHandedToTheSystemIsNoFailure() {
+        // A redirect to another site, handed to Safari: WebKit says "frame load interrupted", code 102
+        // in its old error domain.
+        XCTAssertFalse(LoadError.isFailure(domain: "WebKitErrorDomain", code: 102))
+    }
+
+    func testCode102OfTheOtherWebKitDomainIsAFailure() {
+        // WKErrorDomain has no code 102: it is not the interrupted load.
+        XCTAssertEqual(WKError.errorDomain, "WKErrorDomain")
+        XCTAssertNotEqual(WKError.errorDomain, LoadError.webKitDomain)
+        XCTAssertTrue(LoadError.isFailure(domain: WKError.errorDomain, code: 102))
+    }
+
+    func testOtherErrorsAreFailures() {
+        XCTAssertTrue(LoadError.isFailure(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        XCTAssertTrue(LoadError.isFailure(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+        XCTAssertTrue(LoadError.isFailure(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost))
+        XCTAssertTrue(LoadError.isFailure(domain: NSURLErrorDomain, code: 102))
+        XCTAssertTrue(LoadError.isFailure(domain: "WebKitErrorDomain", code: 101))
+        XCTAssertTrue(LoadError.isFailure(domain: "WebKitErrorDomain", code: -999))
+        XCTAssertTrue(LoadError.isFailure(domain: "SomeOtherDomain", code: 102))
+    }
+}
+
+final class RetryTests: XCTestCase {
+    private let page = URL(string: "https://thomas.pdelfino.workers.dev/me")!
+    private let scanned = URL(string: "https://thomas.pdelfino.workers.dev/s/abc")!
+
+    func testTheAddressThatFailedIsLoadedAgain() {
+        // A scanned code that did not load: the web view still shows the page before.
+        XCTAssertEqual(Retry.action(failed: scanned, current: page, base: base), .load(scanned))
+        XCTAssertEqual(Retry.action(failed: scanned, current: nil, base: base), .load(scanned))
+    }
+
+    func testWithoutAFailedAddressThePageIsReloaded() {
+        XCTAssertEqual(Retry.action(failed: nil, current: page, base: base), .reload)
+    }
+
+    func testWithNothingShownTheHomePageLoads() {
+        XCTAssertEqual(Retry.action(failed: nil, current: nil, base: base), .home)
+    }
+
+    func testAnAddressOfAnotherOriginIsNeverLoadedAgain() {
+        let other = URL(string: "https://example.com/s/abc")!
+        XCTAssertEqual(Retry.action(failed: other, current: page, base: base), .reload)
+        XCTAssertEqual(Retry.action(failed: URL(string: "about:blank")!, current: nil, base: base), .home)
+    }
+
+    func testOnlyAGetIsRemembered() {
+        XCTAssertTrue(Retry.remembers(method: "GET", backForward: false))
+        XCTAssertTrue(Retry.remembers(method: "get", backForward: false))
+        XCTAssertTrue(Retry.remembers(method: nil, backForward: false))
+        XCTAssertFalse(Retry.remembers(method: "POST", backForward: false))
+    }
+
+    func testAStepInTheHistoryIsNotRemembered() {
+        XCTAssertFalse(Retry.remembers(method: "GET", backForward: true))
     }
 }
 

@@ -181,20 +181,73 @@ enum LinkRoute: Equatable {
     }
 }
 
+/// Which errors of the web view mean the page did not load.
+enum LoadError {
+    /// The old error domain of WebKit. WKError.errorDomain ("WKErrorDomain") is another one, with other codes.
+    static let webKitDomain = "WebKitErrorDomain"
+    /// "Frame load interrupted" in webKitDomain: the load was stopped by the app's own answer to a navigation,
+    /// for example a redirect to another site that the app handed to Safari.
+    static let frameLoadInterrupted = 102
+
+    /// False for a load cancelled by a new one (NSURLErrorDomain -999) and for a load stopped because the
+    /// app handed the address to the system (WebKitErrorDomain 102). True for anything else.
+    static func isFailure(domain: String, code: Int) -> Bool {
+        if domain == NSURLErrorDomain && code == NSURLErrorCancelled { return false }
+        if domain == webKitDomain && code == frameLoadInterrupted { return false }
+        return true
+    }
+}
+
+/// What "Try again" loads after a page did not load.
+enum Retry: Equatable {
+    /// Load this address again: the one whose load failed.
+    case load(URL)
+    /// Reload the page the web view shows.
+    case reload
+    /// The web view shows nothing yet: load the home page.
+    case home
+
+    /// True when an address the web view is asked to load can be loaded again by "Try again".
+    /// Only a GET, because a form posted again would act twice, and never a step back or forward
+    /// in the history, which "Try again" would turn into a new page.
+    static func remembers(method: String?, backForward: Bool) -> Bool {
+        guard !backForward else { return false }
+        return (method ?? "GET").uppercased() == "GET"
+    }
+
+    /// The address remembered for the failed load comes first, when it is on the app's own origin.
+    /// Without it, the page shown is reloaded, or the home page is loaded when there is none.
+    static func action(failed: URL?, current: URL?, base: BaseAddress) -> Retry {
+        if let failed, base.isSameOrigin(failed) {
+            return .load(failed)
+        }
+        return current == nil ? .home : .reload
+    }
+}
+
 /// Turns the phone's distance readings into the few numbers the app sends.
+/// A value counts as sent only once the server took it. Until then it is in flight.
 struct DistanceTracker {
     /// The number of readings in one median.
     static let window = 5
-    /// A later median is sent only when it is at least this many centimetres smaller than the one sent.
+    /// A later median is sent only when it is at least this many centimetres smaller than the smallest
+    /// value sent or in flight.
     static let improvementCm = 20
     /// The largest value the server takes.
     static let maxCm = 10_000
 
     private(set) var readings: [Double] = []
+    /// The smallest value the server took. The server keeps the smallest one too.
     private(set) var sentCm: Int?
-    private var previousSentCm: Int?
+    /// The values returned by add whose send has not answered yet.
+    private(set) var inFlightCm: [Int] = []
     /// The median of the last readings, in whole centimetres, once there are enough of them.
     private(set) var latestCm: Int?
+
+    /// The value a new median must beat by improvementCm: the smallest sent or in flight.
+    var bestCm: Int? {
+        (inFlightCm + (sentCm.map { [$0] } ?? [])).min()
+    }
 
     /// The median of a list: the middle value, or the mean of the two middle values.
     static func median(_ values: [Double]) -> Double? {
@@ -204,8 +257,10 @@ struct DistanceTracker {
         return sorted.count % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
     }
 
-    /// Adds one reading in metres. Returns the centimetres to send now, or nil.
-    /// The first send is the median of the first five readings; later ones only when 20 cm smaller.
+    /// Adds one reading in metres. Returns the centimetres to send now, or nil. The value returned is in flight
+    /// until sendSucceeded or sendFailed is called with it.
+    /// The first send is the median of the first five readings; later ones only when 20 cm smaller than the
+    /// smallest value sent or in flight.
     mutating func add(metres: Double) -> Int? {
         guard metres.isFinite, metres >= 0 else { return nil }
         readings.append(metres)
@@ -214,15 +269,25 @@ struct DistanceTracker {
         let cm = Int((median * 100).rounded())
         latestCm = cm
         guard cm <= DistanceTracker.maxCm else { return nil }
-        if let sent = sentCm, cm > sent - DistanceTracker.improvementCm { return nil }
-        previousSentCm = sentCm
-        sentCm = cm
+        if let best = bestCm, cm > best - DistanceTracker.improvementCm { return nil }
+        inFlightCm.append(cm)
         return cm
     }
 
-    /// The send of the value last returned by add failed: forget it, so a later median can go.
-    mutating func sendFailed() {
-        sentCm = previousSentCm
+    /// The server took this value: it counts as sent. The smallest value taken stays the sent one,
+    /// as on the server, whatever order the answers come back in.
+    mutating func sendSucceeded(_ cm: Int) {
+        forgetInFlight(cm)
+        sentCm = min(sentCm ?? cm, cm)
+    }
+
+    /// The send of this value failed: forget it, so a later median can go.
+    mutating func sendFailed(_ cm: Int) {
+        forgetInFlight(cm)
+    }
+
+    private mutating func forgetInFlight(_ cm: Int) {
+        if let index = inFlightCm.firstIndex(of: cm) { inFlightCm.remove(at: index) }
     }
 }
 

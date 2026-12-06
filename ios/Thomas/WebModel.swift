@@ -15,6 +15,11 @@ final class WebModel: NSObject, ObservableObject {
     @Published private(set) var loadFailed = false
 
     private var observers: [NSKeyValueObservation] = []
+    /// The last address the main frame was asked to load, when "Try again" may load it again (Retry.remembers).
+    private var askedURL: URL?
+    /// The address whose load failed, for "Try again". After a failed load the web view still shows the
+    /// page before, so its own address would lose a scanned code that did not load.
+    private var failedURL: URL?
 
     init(base: BaseAddress) {
         self.base = base
@@ -46,6 +51,7 @@ final class WebModel: NSObject, ObservableObject {
     func open(_ url: URL) {
         guard LinkRoute.decide(url, base: base) == .inApp else { return }
         loadFailed = false
+        askedURL = url
         webView.load(URLRequest(url: url))
     }
 
@@ -54,8 +60,14 @@ final class WebModel: NSObject, ObservableObject {
     }
 
     func retry() {
+        let action = Retry.action(failed: failedURL, current: webView.url, base: base)
         loadFailed = false
-        if webView.url == nil { webView.load(URLRequest(url: base.homeURL)) } else { webView.reload() }
+        failedURL = nil
+        switch action {
+        case let .load(url): webView.load(URLRequest(url: url))
+        case .reload: webView.reload()
+        case .home: webView.load(URLRequest(url: base.homeURL))
+        }
     }
 
     fileprivate func handOff(_ url: URL) {
@@ -65,8 +77,8 @@ final class WebModel: NSObject, ObservableObject {
     fileprivate func failed(_ error: Error) {
         let ns = error as NSError
         // A load cancelled by a new one, or stopped because a link was handed to the system, is no failure.
-        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
-        if ns.domain == WKError.errorDomain && ns.code == 102 { return } // frame load interrupted by policy change
+        guard LoadError.isFailure(domain: ns.domain, code: ns.code) else { return }
+        failedURL = askedURL
         loadFailed = true
     }
 }
@@ -82,6 +94,13 @@ extension WebModel: WKNavigationDelegate {
         let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
         switch route {
         case .inApp:
+            if mainFrame {
+                let again = Retry.remembers(
+                    method: navigationAction.request.httpMethod,
+                    backForward: navigationAction.navigationType == .backForward
+                )
+                askedURL = again ? url : nil
+            }
             decisionHandler(.allow)
         case .system:
             // Only a page change goes to the system, never a frame inside a page.
@@ -94,6 +113,7 @@ extension WebModel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         loadFailed = false
+        failedURL = nil
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

@@ -2,13 +2,14 @@
 // the ticket, the two people, the event, one stamp per pair per event, and the limits.
 import { describe, expect, it } from "vitest";
 import {
+  CODE_STEP_SECONDS,
   PENDING_STAMP_SECONDS,
   STAMPS_PER_DAY,
   STAMPS_PER_HOUR,
   TICKET_MAX_AGE_SECONDS,
 } from "../../src/config";
 import { pairKey } from "../../src/domain/read";
-import { stampTicket } from "../../src/domain/stamps";
+import { stampCode, stampTicket } from "../../src/domain/stamps";
 import { type CodeKind, matchCode, signCode } from "../../src/lib/codes";
 import type { TestApp } from "../helpers/app";
 import { TEST_SECRET } from "../helpers/app";
@@ -93,15 +94,32 @@ describe("POST /s with a good ticket", () => {
     expect(await allStamps(app)).toHaveLength(1);
   });
 
-  it("a second scan of the same code, while it is pending, carries on with the same stamp: a scan gives a new ticket", async () => {
+  it("a second scan of the same code, while it is pending, gives the same ticket and leads to the same stamp", async () => {
     const { app, ana, bruno, event } = await room();
     const path = await codePath(app, ana, event.id);
-    const firstTicket = await scanPath(app, path, bruno);
+    const ticket = await scanPath(app, path, bruno);
+    const first = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket } }));
+    expect(first).not.toBeNull();
+    const spent = await spentTickets(app);
+    // A moment later Bruno scans the same code again: the same ticket, already spent, and the way to his stamp.
+    app.clock.now += 2;
+    const again = await scanPath(app, path, bruno);
+    expect(again).toBe(ticket);
+    const before = await snapshot(app);
+    expect(stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket: again } }))).toBe(first);
+    expect(await snapshot(app)).toBe(before);
+    expect(await spentTickets(app)).toEqual(spent);
+  });
+
+  it("a scan of the next code on the screen, while it is pending, carries on with the same stamp: a new code gives a new ticket", async () => {
+    const { app, ana, bruno, event } = await room();
+    const firstTicket = await scanFor(app, ana, bruno, event.id);
     const first = stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket: firstTicket } }));
     expect(first).not.toBeNull();
-    // A moment later Bruno scans the same code again.
-    app.clock.now += 2;
-    const secondTicket = await scanPath(app, path, bruno);
+    // Ana's screen moves on to its next code (her code page now shows the stamp to confirm, so the code is made
+    // here as her screen would make it).
+    app.clock.now += CODE_STEP_SECONDS;
+    const secondTicket = await scanPath(app, `/s/${await stampCode(TEST_SECRET, event.id, ana.person.id, app.clock.now)}`, bruno);
     expect(secondTicket).not.toBe(firstTicket);
     expect(stampIdFrom(await app.request("/s", { as: bruno.cookie, form: { ticket: secondTicket } }))).toBe(first);
     expect(await allStamps(app)).toHaveLength(1);
@@ -230,7 +248,12 @@ describe("a ticket works once", () => {
       app.clock.now += 5;
       await refused(app, bruno.cookie, ticket, 400, TOO_OLD);
       expect(await allStamps(app), who).toEqual([]);
-      // A new scan is the way back in: it gives a new ticket, and that one starts a new stamp.
+      // Loading the page of the same code again gives the same ticket: it starts nothing either.
+      const reloaded = await scanFor(app, ana, bruno, event.id);
+      expect(reloaded).toBe(ticket);
+      await refused(app, bruno.cookie, reloaded, 400, TOO_OLD);
+      // A scan of the next code on the screen is the way back in: a new ticket, and that one starts a new stamp.
+      app.clock.now += CODE_STEP_SECONDS;
       const again = await started(app, ana, bruno, event.id);
       expect(again.id).not.toBe(stampId);
       expect(await allStamps(app)).toEqual([again]);

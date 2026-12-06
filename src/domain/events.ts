@@ -159,10 +159,28 @@ function otherOf(stamp: Stamp, personId: string): string {
   return stamp.a_id === personId ? stamp.b_id : stamp.a_id;
 }
 
+/** The most values bound to one IN list. The database refuses a statement with more than 100. */
+const IN_LIST_MAX = 100;
+
+/**
+ * Each stamp with its other person, in the order of the stamps; a stamp whose other person is gone is left out.
+ * The event page asks this on every load and the database allows few queries per request: the people are read
+ * with one query for every IN_LIST_MAX of them, not one per stamp. No stamps, no query.
+ */
 async function withOthers(db: Db, stamps: Stamp[], personId: string): Promise<MetHere[]> {
+  const ids = [...new Set(stamps.map((stamp) => otherOf(stamp, personId)))];
+  const people = new Map<string, Person>();
+  for (let start = 0; start < ids.length; start += IN_LIST_MAX) {
+    const chunk = ids.slice(start, start + IN_LIST_MAX);
+    const rows = await db.all<Person>(
+      `SELECT ${PERSON_COLUMNS} FROM people WHERE id IN (${chunk.map(() => "?").join(", ")})`,
+      ...chunk,
+    );
+    for (const row of rows) people.set(row.id, row);
+  }
   const out: MetHere[] = [];
   for (const stamp of stamps) {
-    const other = await db.first<Person>(`SELECT ${PERSON_COLUMNS} FROM people WHERE id = ?`, otherOf(stamp, personId));
+    const other = people.get(otherOf(stamp, personId));
     if (other) out.push({ stamp, other });
   }
   return out;

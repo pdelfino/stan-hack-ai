@@ -93,14 +93,16 @@ export function stampCode(secret: string, eventId: string, personId: string, now
   return signCode(secret, { kind: "stamp", eventId, personId, iat: currentStep(now) });
 }
 
-export type ScannedCode = { ok: true; eventId: string; showerId: string } | { ok: false; reason: CodeRefusal };
+export type ScannedCode =
+  | { ok: true; eventId: string; showerId: string; /** When the code was issued: the step its screen showed it at. */ iat: number }
+  | { ok: false; reason: CodeRefusal };
 
 /** Reads a scanned code. Refused when it is older than CODE_MAX_AGE_SECONDS, of another kind, changed, or not ours. */
 export async function readStampCode(secret: string, code: string, now: number): Promise<ScannedCode> {
   const result = await verifyCode(secret, code, { kind: "stamp", now, maxAgeSeconds: CODE_MAX_AGE_SECONDS });
   if (!result.ok) return result;
   if (result.personId === "") return { ok: false, reason: "malformed" };
-  return { ok: true, eventId: result.eventId, showerId: result.personId };
+  return { ok: true, eventId: result.eventId, showerId: result.personId, iat: result.iat };
 }
 
 export interface TicketPeople {
@@ -112,12 +114,16 @@ export interface TicketPeople {
 }
 
 /**
- * The ticket a good scan gives: kind "stamp_ticket", for one event and for two people, issued now.
+ * The ticket a good scan gives: kind "stamp_ticket", for one event and for two people, issued at iat.
  * Its person part holds both ids, one after the other: who showed the code, then who scanned it.
  * A ticket lives longer than a code (TICKET_MAX_AGE_SECONDS against CODE_MAX_AGE_SECONDS). Because it names the
  * scanner, handing it to someone else does not stretch the life of a code: only the account that scanned can use it.
+ *
+ * The same people and the same iat always give the same ticket, so the same signature, the nonce startStamp spends.
+ * The scan page passes the iat of the scanned code (scanTicket): loading that page again gives the ticket it
+ * gave before, so one scan is one ticket and it works once.
  */
-export async function stampTicket(secret: string, people: TicketPeople, now: number): Promise<string> {
+export async function stampTicket(secret: string, people: TicketPeople, iat: number): Promise<string> {
   // Two ids of the same length can be told apart again when the ticket is read.
   if (people.showerId.length !== people.scannerId.length) {
     throw new Error("stampTicket: the two ids must have the same length");
@@ -126,8 +132,25 @@ export async function stampTicket(secret: string, people: TicketPeople, now: num
     kind: "stamp_ticket",
     eventId: people.eventId,
     personId: people.showerId + people.scannerId,
-    iat: now,
+    iat,
   });
+}
+
+/**
+ * The ticket of one scan: the code that was read, for the account that read it. It is issued at the code's own iat,
+ * never at the time of the page load, so every load of the same code by the same scanner gives the same ticket.
+ * A new ticket takes a new code: the next one the other person's screen shows, CODE_STEP_SECONDS later.
+ * A code from the future (a clock a little ahead, within CODE_FUTURE_SKEW_SECONDS) gives a ticket issued now at
+ * the latest: a ticket is never issued after the moment it is spent, so its nonce stays in spent_tickets for as
+ * long as the ticket could pass (both are TICKET_MAX_AGE_SECONDS).
+ */
+export function scanTicket(
+  secret: string,
+  code: { eventId: string; showerId: string; iat: number },
+  scannerId: string,
+  now: number,
+): Promise<string> {
+  return stampTicket(secret, { eventId: code.eventId, showerId: code.showerId, scannerId }, Math.min(code.iat, now));
 }
 
 export type ReadTicket =
@@ -438,7 +461,8 @@ const SPEND_TICKET = `
  *
  * nonce is the ticket's own (readStampTicket). A ticket works once: it is spent in the same batch that starts
  * the stamp, or that carries on with a pending one. The same ticket sent again is refused ("ticket_spent") and
- * writes nothing, also after the stamp it started was deleted. To carry on, a person scans again: a new ticket.
+ * writes nothing, also after the stamp it started was deleted. To carry on, a person scans a new code: a new ticket.
+ * Loading the page of the same code again gives the same ticket (scanTicket), so it starts nothing either.
  * The same batch deletes the spent nonces of tickets too old to pass anyway, as the door does.
  */
 export async function startStamp(db: Db, input: StartInput, nonce: string): Promise<{ ok: true; stamp: Stamp } | Refused> {

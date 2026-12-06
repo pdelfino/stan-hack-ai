@@ -8,6 +8,7 @@ import {
   readMember,
   readStampCode,
   readStampTicket,
+  scanTicket,
   stampCode,
   stampState,
   stampTicket,
@@ -66,7 +67,7 @@ describe("the code and the ticket of a stamp", () => {
   it("a code is issued at the current step and read back with the person who shows it", async () => {
     const code = await stampCode(TEST_SECRET, EVENT, ANA, NOW + 7);
     expect(code).toBe(await signCode(TEST_SECRET, { kind: "stamp", eventId: EVENT, personId: ANA, iat: currentStep(NOW + 7) }));
-    expect(await readStampCode(TEST_SECRET, code, NOW + 7)).toEqual({ ok: true, eventId: EVENT, showerId: ANA });
+    expect(await readStampCode(TEST_SECRET, code, NOW + 7)).toEqual({ ok: true, eventId: EVENT, showerId: ANA, iat: currentStep(NOW + 7) });
     expect(await readStampCode(TEST_SECRET, code, currentStep(NOW + 7) + CODE_MAX_AGE_SECONDS + 1)).toEqual({ ok: false, reason: "expired" });
   });
 
@@ -102,6 +103,17 @@ describe("the code and the ticket of a stamp", () => {
     expect(await readStampTicket(TEST_SECRET, odd, NOW)).toEqual({ ok: false, reason: "malformed" });
     const nobody = await signCode(TEST_SECRET, { kind: "stamp_ticket", eventId: EVENT, personId: "", iat: NOW });
     expect(await readStampTicket(TEST_SECRET, nobody, NOW)).toEqual({ ok: false, reason: "malformed" });
+  });
+
+  it("the ticket of a scan is issued at the code's time, whenever the page is loaded, and never after now", async () => {
+    const people = { eventId: EVENT, showerId: ANA, scannerId: BRUNO };
+    const scanned = { eventId: EVENT, showerId: ANA, iat: NOW };
+    const atTheCode = await stampTicket(TEST_SECRET, people, NOW);
+    for (const now of [NOW, NOW + 1, NOW + 17, NOW + CODE_MAX_AGE_SECONDS]) {
+      expect(await scanTicket(TEST_SECRET, scanned, BRUNO, now), `${now - NOW} s`).toBe(atTheCode);
+    }
+    // A code from a clock a little ahead: the ticket is issued now, not later.
+    expect(await scanTicket(TEST_SECRET, { ...scanned, iat: NOW + 3 }, BRUNO, NOW)).toBe(atTheCode);
   });
 });
 

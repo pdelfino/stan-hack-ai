@@ -1,5 +1,7 @@
 // make smoke: one whole meeting over plain HTTP against a running app, then a cleanup of every row it made.
 //   BASE_URL=http://127.0.0.1:8805 SMOKE_DB=local SMOKE_DIR=. npx tsx scripts/smoke.ts
+// SMOKE_DB is the database the cleanup uses. Unset, it is local for BASE_URL on 127.0.0.1 or localhost and remote
+// for any other host. The first line printed names it.
 // Prints "ok   <step>" or "FAIL <step>: <what was seen>" per step. Exit 0 only when every step passed and
 // the cleanup ran. Never prints a cookie, a ticket or a code: at most a length or the last 4 characters.
 import { randomInt } from "node:crypto";
@@ -52,11 +54,18 @@ try {
   console.error("BASE_URL is required, for example BASE_URL=http://127.0.0.1:8805");
   process.exit(1);
 }
-const where = (process.env.SMOKE_DB ?? "local") as Where;
+// The database the operator's step and the cleanup use. SMOKE_DB when it is set. Otherwise the one that goes with
+// BASE_URL: the local database for an app on this machine, the remote one for any other host. A run against the
+// public link must never make its rows there and clean the local database.
+const LOCAL_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
+const localApp = LOCAL_HOSTS.has(base.hostname);
+const chosen = process.env.SMOKE_DB || undefined;
+const where = (chosen ?? (localApp ? "local" : "remote")) as Where;
 if (where !== "local" && where !== "remote") {
   console.error("SMOKE_DB is local or remote");
   process.exit(1);
 }
+const whereFrom = chosen === undefined ? `from the host of BASE_URL, ${base.hostname}` : "set by SMOKE_DB";
 const dir = process.env.SMOKE_DIR ?? process.cwd();
 
 // ---------- what this run made (the cleanup deletes only these) ----------
@@ -104,6 +113,8 @@ const hostName = `Smoke Host ${tag}`;
 const anaName = `Smoke Ana ${tag}`;
 const beaName = `Smoke Bea ${tag}`;
 const strayName = `Smoke Stray ${tag}`;
+/** Every name this run gives a person. The cleanup looks people up by these too. */
+const RUN_NAMES = [hostName, anaName, beaName, strayName];
 const host = new Browser(base, "the host");
 const ana = new Browser(base, "Ana");
 const bea = new Browser(base, "Bea");
@@ -332,8 +343,11 @@ function plan(P: string, E: string, N: string): [table: string, where: string][]
 function cleanup(): boolean {
   try {
     const slugsList = [...made.slugs].filter((slug) => SLUG.test(slug));
-    const found = d1(dir, where, `SELECT id, slug, name FROM people WHERE slug IN ${list(slugsList)}`)[0] ?? [];
-    // Only people of this run: a slug we collected, and a name that starts with "Smoke ".
+    // Every person this run makes is also found by the exact name it was given (each carries the run's tag): a
+    // failure after the POST that made a person and before their slug was read leaves no row behind.
+    const names = list(RUN_NAMES);
+    const found = d1(dir, where, `SELECT id, slug, name FROM people WHERE slug IN ${list(slugsList)} OR name IN ${names}`)[0] ?? [];
+    // Only people of this run: a slug we collected or a name of this run, and a name that starts with "Smoke ".
     const ids = found
       .filter((row) => typeof row.name === "string" && row.name.startsWith("Smoke ") && ID.test(String(row.id)))
       .map((row) => String(row.id));
@@ -363,7 +377,10 @@ function cleanup(): boolean {
 
 // ---------- run ----------
 
-console.log(`make smoke against ${base.origin}, database ${where}, run ${tag}`);
+console.log(`make smoke against ${base.origin}, database ${where} (${whereFrom}), run ${tag}`);
+if (localApp !== (where === "local")) {
+  console.log(`note: the app is ${localApp ? "on this machine" : "not on this machine"} and the database is ${where}: check that they are the same app`);
+}
 try {
   await meeting();
   await always();

@@ -37,7 +37,8 @@ export const postToken: Handler = async (req, ctx, params) => {
   if (!inNearWindow(stamp, now)) return errorPage(400, TOO_LATE);
   const token = form.token ?? "";
   if (!isNearToken(token)) return errorPage(400, BAD_TOKEN);
-  await saveToken(ctx.db, stamp.id, ctx.me.id, token, now);
+  // The stamp can be deleted after it was read ("This is not who I met"): then nothing is written, and it is a 404.
+  if (!(await saveToken(ctx.db, stamp.id, ctx.me.id, token, now))) return errorPage(404, NO_STAMP);
   return noContent();
 };
 
@@ -53,7 +54,7 @@ export const postDistance: Handler = async (req, ctx, params) => {
   if (!inNearWindow(stamp, now)) return errorPage(400, TOO_LATE);
   const cm = readCm(form.cm ?? "");
   if (cm === null) return errorPage(400, BAD_CM);
-  await saveCm(ctx.db, stamp.id, ctx.me.id, cm, now);
+  if (!(await saveCm(ctx.db, stamp.id, ctx.me.id, cm, now))) return errorPage(404, NO_STAMP);
   return noContent();
 };
 

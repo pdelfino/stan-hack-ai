@@ -1,7 +1,7 @@
 // The scan: GET /s/:code. It never changes state, and it hands out a ticket only for a fresh code,
 // inside an open event, to a person who is checked in, about another person who is checked in.
 import { describe, expect, it } from "vitest";
-import { CODE_MAX_AGE_SECONDS, TICKET_MAX_AGE_SECONDS } from "../../src/config";
+import { CODE_MAX_AGE_SECONDS, CODE_STEP_SECONDS, TICKET_MAX_AGE_SECONDS } from "../../src/config";
 import { readStampTicket } from "../../src/domain/stamps";
 import { type CodeKind, signCode, verifyCode } from "../../src/lib/codes";
 import { TEST_SECRET } from "../helpers/app";
@@ -90,6 +90,79 @@ describe("GET /s/:code with a fresh code", () => {
     const html = await (await app.request(await codePath(app, mallory, event.id), { as: bruno.cookie })).text();
     expect(html).not.toContain("<script>alert(1)");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+});
+
+describe("one scan, one ticket", () => {
+  it("two loads of the same code a few seconds apart give the same ticket, issued at the code's own time", async () => {
+    const { app, ana, bruno, event } = await room();
+    const path = await codePath(app, ana, event.id);
+    const shownAt = app.clock.now;
+    const first = ticketIn(await (await app.request(path, { as: bruno.cookie })).text());
+    app.clock.now += 7;
+    const second = ticketIn(await (await app.request(path, { as: bruno.cookie })).text());
+    expect(first).not.toBeNull();
+    expect(second).toBe(first);
+    const asTicket = { kind: "stamp_ticket" as const, now: app.clock.now, maxAgeSeconds: TICKET_MAX_AGE_SECONDS };
+    expect(await verifyCode(TEST_SECRET, second ?? "", asTicket)).toMatchObject({ ok: true, iat: shownAt });
+  });
+
+  it("every load of one code over its whole life gives one ticket, and another scanner gets their own", async () => {
+    const { app, ana, bruno, carla, event } = await room();
+    // A code a little older than now: the step its screen showed it at.
+    const code = await stampCode(event.id, ana.person.id, app.clock.now - 4);
+    const tickets = new Set<string>();
+    for (let age = 4; age <= CODE_MAX_AGE_SECONDS; age++) {
+      const res = await app.request(`/s/${code}`, { as: bruno.cookie });
+      expect(res.status, `${age} s`).toBe(200);
+      tickets.add(ticketIn(await res.text()) ?? "");
+      app.clock.now += 1;
+    }
+    expect([...tickets]).toHaveLength(1);
+    const ticket = [...tickets][0] ?? "";
+    // The ticket lives TICKET_MAX_AGE_SECONDS from the code's time, not from the last load.
+    const asTicket = (now: number) => ({ kind: "stamp_ticket" as const, now, maxAgeSeconds: TICKET_MAX_AGE_SECONDS });
+    const issued = app.clock.now - (CODE_MAX_AGE_SECONDS + 1);
+    expect(await verifyCode(TEST_SECRET, ticket, asTicket(issued + TICKET_MAX_AGE_SECONDS))).toMatchObject({ ok: true, iat: issued });
+    expect(await verifyCode(TEST_SECRET, ticket, asTicket(issued + TICKET_MAX_AGE_SECONDS + 1))).toEqual({ ok: false, reason: "expired" });
+    // Carla scans the same code: a ticket of her own, not Bruno's.
+    app.clock.now -= 2;
+    const hers = ticketIn(await (await app.request(`/s/${code}`, { as: carla.cookie })).text());
+    expect(hers).not.toBeNull();
+    expect(hers).not.toBe(ticket);
+    expect(await readStampTicket(TEST_SECRET, hers ?? "", app.clock.now)).toMatchObject({ ok: true, scannerId: carla.person.id });
+  });
+
+  it("after a start and This is not who I met, no load of the same code starts the stamp again", async () => {
+    const { app, ana, bruno, event } = await room();
+    const path = await codePath(app, ana, event.id);
+    const ticket = ticketIn(await (await app.request(path, { as: bruno.cookie })).text()) ?? "";
+    const res = await app.request("/s", { as: bruno.cookie, form: { ticket } });
+    const stampId = res.headers.get("location")?.split("/")[2] ?? "";
+    expect(res.status).toBe(303);
+    expect((await app.request(`/stamps/${stampId}/reject`, { as: ana.cookie, form: {} })).status).toBe(303);
+    for (let later = 1; later <= CODE_MAX_AGE_SECONDS; later += 3) {
+      app.clock.now += 3;
+      const page = await app.request(path, { as: bruno.cookie });
+      expect(page.status, `${later} s`).toBe(200);
+      const again = ticketIn(await page.text()) ?? "";
+      const before = await snapshot(app);
+      const post = await app.request("/s", { as: bruno.cookie, form: { ticket: again } });
+      expect(post.status, `${later} s`).toBe(400);
+      expect(await post.text()).toContain("This page is too old. Scan the code again.");
+      expect(await snapshot(app)).toBe(before);
+    }
+    expect(await allStamps(app)).toEqual([]);
+  });
+
+  it("a fresh code, a new scan, starts a new stamp as before", async () => {
+    const { app, ana, bruno, event } = await room();
+    const first = await started(app, ana, bruno, event.id);
+    expect((await app.request(`/stamps/${first.id}/reject`, { as: bruno.cookie, form: {} })).status).toBe(303);
+    app.clock.now += CODE_STEP_SECONDS;
+    const second = await started(app, ana, bruno, event.id);
+    expect(second.id).not.toBe(first.id);
+    expect(await allStamps(app)).toEqual([second]);
   });
 });
 

@@ -314,7 +314,8 @@ export const showCodeFragment: Handler = async (_req, ctx, params) => {
  * The page the scanner lands on. Never changes state.
  * No session or no active check-in at that event: says to check in first (scan the room's code).
  * A fresh "stamp" code: the other person's name and link, and a button "This is who I am with" that carries a
- * "stamp_ticket" made for the two of them: no other account can use it.
+ * "stamp_ticket" made for the two of them: no other account can use it. The ticket is issued at the code's own
+ * time, so loading this page again gives the same ticket: one scan, one ticket.
  * My own code, an old code, a closed event, a broken rule: a page that says so in one sentence.
  */
 export const scanLanding: Handler = async (_req, ctx, params) => {
@@ -334,11 +335,8 @@ export const scanLanding: Handler = async (_req, ctx, params) => {
   if (!check.ok) return refusalFor(ctx, check.refusal, code.eventId);
 
   const { event, shower } = check;
-  const ticket = await stamps.stampTicket(
-    ctx.env.CODE_SECRET,
-    { eventId: event.id, showerId: shower.id, scannerId: me.id },
-    now,
-  );
+  // Issued at the code's own time: every load of this page by this scanner gives the same ticket, spent once.
+  const ticket = await stamps.scanTicket(ctx.env.CODE_SECRET, code, me.id, now);
   // Stored only after cleanLink, and checked again here: a link that would not pass today is not shown.
   const link = cleanLink(shower.public_url ?? undefined);
   const body = h`<div class="stack"><div class="stack tight"><h1>Who are you with?</h1><p class="muted">${event.title}, ${event.city}</p></div><p class="big">${shower.name}</p>${
@@ -362,7 +360,8 @@ export const scanLanding: Handler = async (_req, ctx, params) => {
  *   - no pending stamp ("This is not who I met" deleted it): 400, "This page is too old. Scan the code again."
  * Only the account the ticket was made for gets either answer, and every other rule is named first, as before
  * (a closed event, a removed person, a pair whose stamp is complete).
- * To carry on with a pending stamp after that, a person scans again: every scan gives a new ticket.
+ * To carry on after that, a person scans a new code (the screen shows one every CODE_STEP_SECONDS): every new
+ * code gives a new ticket. The same code scanned again gives the same ticket, already spent.
  */
 export const startStamp: Handler = async (req, ctx) => {
   const now = ctx.now();

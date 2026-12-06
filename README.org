@@ -158,6 +158,19 @@ The code was written by Claude Code agents, and the method is part of the entry.
 * Shaped like, not built on
 The design is shaped like the Linux Foundation's First Person credentials: trust comes from people who met, not from a document or a scan of a face. The code is ours. Thomas does not use their software and does not claim to work with it.
 
+* Related work, read but not used
+Thomas uses none of the code below. These are what it was shaped by, or what does the same job in another way.
+| Work | What it is |
+|------+------------|
+| [[https://www.firstperson.network/white-paper][The First Person Project White Paper, version 2.0]] | The Linux Foundation project's design: trust from people who met, in layers. Revision of 2026-NOVEMBER-03. |
+| [[https://github.com/OpenVTC][OpenVTC]] | The open-source tools around that design, mostly in Rust. |
+| [[https://github.com/berkmancenter/keyring-wallet][Keyring]] | A phone wallet from Harvard's Berkman Klein Center, where a member appointed as a vetter vets a newcomer. |
+| Adler, Hitzig, Jain and others, "Personhood credentials" (2024) | The paper the term comes from (authors at OpenAI, Microsoft, Harvard, UC Berkeley). |
+| Cao and others, "Aiding the Detection of Fake Accounts in Large Scale Social Online Services" (NSDI 2012) | SybilRank, the method of the detector, written here from the paper. |
+| [[https://www.ycombinator.com/rfs#proving-youre-human][Y Combinator, "Proving You're Human"]] | The request on YC's Fall 2026 list. |
+
+The only code from elsewhere is the libraries in =package.json=: =qrcode-generator= at run time, and tools for building and testing.
+
 * Hackathon context
 | File | What |
 |------+------|

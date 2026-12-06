@@ -4,11 +4,11 @@
 // A stranger never sees the list of who met whom.
 import { BADGE_MEANING, BADGE_NAME, CLAIM } from "../brand";
 import { ALLOWED_LINK_HOSTS, LINK_MAX, NAME_MAX } from "../config";
-import { getCountingStamp, getEvent, getPerson, getPersonBySlug, listCountingStamps } from "../domain/read";
-import { badgeState, type BadgeState, mutualConfirmers, stepsFromHost } from "../domain/trust";
+import { getPersonBySlug } from "../domain/read";
+import { badgeState, type BadgeState, metBy, mutualConfirmers, notesFromPeopleMet, stepsFromHost } from "../domain/trust";
 import { errorPage, readForm, redirect, respondHtml } from "../lib/http";
 import { cleanLink, cleanName } from "../lib/validate";
-import type { Ctx, Db, EventRow, Handler, Person, Stamp } from "../types";
+import type { Ctx, Handler, Person } from "../types";
 import { h, type SafeHtml } from "../ui/html";
 import { badge, field, formatDate, formPost, layout, linkButton } from "../ui/layout";
 
@@ -48,21 +48,6 @@ function whatIsMissing(state: BadgeState): string {
   return `${capitalized(word(missing))} different people have to confirm you. Check in at an event: the host at the door is the first.`;
 }
 
-/** The other person of a stamp. */
-function otherOf(stamp: Stamp, personId: string): string {
-  return stamp.a_id === personId ? stamp.b_id : stamp.a_id;
-}
-
-async function eventsById(db: Db, stamps: Stamp[]): Promise<Map<string, EventRow>> {
-  const events = new Map<string, EventRow>();
-  for (const stamp of stamps) {
-    if (events.has(stamp.event_id)) continue;
-    const event = await getEvent(db, stamp.event_id);
-    if (event) events.set(event.id, event);
-  }
-  return events;
-}
-
 function stepsLine(steps: number | null): string {
   if (steps === null) return "No path to a host yet.";
   if (steps === 0) return "A host: trust starts here.";
@@ -70,21 +55,12 @@ function stepsLine(steps: number | null): string {
 }
 
 /** What people the viewer met wrote about this person, from referrals whose stamp still counts. */
-async function whatTheyWrote(ctx: Ctx, viewerId: string, person: Person, metIds: Set<string>): Promise<SafeHtml | null> {
-  const rows = await ctx.db.all<{ slug: string; note_raw: string; stamp_id: string; author_id: string; author: string }>(
-    `SELECT r.slug, r.note_raw, r.stamp_id, r.author_id, p.name AS author
-     FROM referrals r JOIN people p ON p.id = r.author_id
-     WHERE r.subject_id = ? AND r.author_id <> ? ORDER BY r.created_at DESC, r.id`,
-    person.id,
-    viewerId,
+async function whatTheyWrote(ctx: Ctx, viewerId: string, person: Person): Promise<SafeHtml | null> {
+  const notes = await notesFromPeopleMet(ctx.db, viewerId, person.id, ctx.now());
+  if (notes.length === 0) return null;
+  const items = notes.map(
+    (note) => h`<li><a href="/r/${note.slug}">${note.author.name}, whom you met, wrote: ${note.note}</a></li>`,
   );
-  const items: SafeHtml[] = [];
-  for (const row of rows) {
-    if (!metIds.has(row.author_id)) continue;
-    if ((await getCountingStamp(ctx.db, row.stamp_id, ctx.now())) === null) continue;
-    items.push(h`<li><a href="/r/${row.slug}">${row.author}, whom you met, wrote: ${row.note_raw}</a></li>`);
-  }
-  if (items.length === 0) return null;
   return h`<section class="stack tight"><h2>What people you met wrote</h2><ul class="list">${items}</ul></section>`;
 }
 
@@ -105,8 +81,7 @@ export const profilePage: Handler = async (_req, ctx, params) => {
   const now = ctx.now();
   const state = await badgeState(ctx.db, person, now);
   const steps = await stepsFromHost(ctx.db, person.id, now);
-  const stamps = await listCountingStamps(ctx.db, person.id, now);
-  const events = await eventsById(ctx.db, stamps);
+  const stamps = await metBy(ctx.db, person.id, now);
 
   const viewer = ctx.me;
   const parts: SafeHtml[] = [];
@@ -116,12 +91,9 @@ export const profilePage: Handler = async (_req, ctx, params) => {
   if (viewer && viewer.id === person.id) {
     parts.push(h`<p class="notice">This is your public page. ${linkButton("/me", "Back to my page", "quiet")}</p>`);
   } else if (viewer) {
-    const together = stamps.find((stamp) => otherOf(stamp, person.id) === viewer.id);
+    const together = stamps.find((stamp) => stamp.other.id === viewer.id);
     if (together) {
-      const event = events.get(together.event_id);
-      parts.push(
-        h`<p class="big">You met ${person.name} on ${formatDate(together.completed_at ?? together.created_at)} at ${event?.title ?? "an event"}.</p>`,
-      );
+      parts.push(h`<p class="big">You met ${person.name} on ${formatDate(together.at)} at ${together.event.title}.</p>`);
       if (person.met_link) {
         metLink = h`<p>For people who met ${person.name}: <a href="${person.met_link}">${hostOf(person.met_link)}</a></p>`;
       }
@@ -133,19 +105,13 @@ export const profilePage: Handler = async (_req, ctx, params) => {
         parts.push(h`<p>${lead} ${person.name}: ${names}. Ask one of them to introduce you.</p>`);
       }
     }
-    const metIds = new Set(
-      (await listCountingStamps(ctx.db, viewer.id, now)).map((stamp) => otherOf(stamp, viewer.id)),
-    );
-    wrote = await whatTheyWrote(ctx, viewer.id, person, metIds);
+    wrote = await whatTheyWrote(ctx, viewer.id, person);
   }
 
   parts.push(h`<p>${stepsLine(steps)}</p>`);
   const last = stamps[0];
   if (last) {
-    const event = events.get(last.event_id);
-    parts.push(
-      h`<p>Last ${CLAIM}: ${formatDate(last.completed_at ?? last.created_at)}, ${event?.title ?? ""}, ${event?.city ?? ""}.</p>`,
-    );
+    parts.push(h`<p>Last ${CLAIM}: ${formatDate(last.at)}, ${last.event.title}, ${last.event.city}.</p>`);
   } else {
     parts.push(h`<p class="muted">No stamp that counts yet.</p>`);
   }
@@ -169,18 +135,12 @@ ${metLink}${wrote}
 async function renderMe(ctx: Ctx, me: Person, error?: string, typed?: { name: string; link: string }): Promise<Response> {
   const now = ctx.now();
   const state = await badgeState(ctx.db, me, now);
-  const stamps = await listCountingStamps(ctx.db, me.id, now);
-  const events = await eventsById(ctx.db, stamps);
-
-  const met: SafeHtml[] = [];
-  for (const stamp of stamps) {
-    const other = await getPerson(ctx.db, otherOf(stamp, me.id));
-    if (!other) continue;
-    const event = events.get(stamp.event_id);
-    met.push(h`<li class="row"><span><a href="/p/${other.slug}">${other.name}</a> <span class="muted small">${
-      event?.title ?? ""
-    }, ${formatDate(stamp.completed_at ?? stamp.created_at)}</span></span><a href="/me/links?stamp=${stamp.id}">Tell a friend</a></li>`);
-  }
+  const met = (await metBy(ctx.db, me.id, now)).map(
+    (stamp) =>
+      h`<li class="row"><span><a href="/p/${stamp.other.slug}">${stamp.other.name}</a> <span class="muted small">${
+        stamp.event.title
+      }, ${formatDate(stamp.at)}</span></span><a href="/me/links?stamp=${stamp.stamp_id}">Tell a friend</a></li>`,
+  );
 
   const open = await ctx.db.all<{ id: string; title: string }>(
     `SELECT e.id, e.title FROM checkins c JOIN events e ON e.id = c.event_id

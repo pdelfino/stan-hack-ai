@@ -1,4 +1,5 @@
 // What every test of the stamp slice starts from: a room, and the walk two people make through the pages.
+import { COOKIE_NAME } from "../../src/config";
 import type { EventRow, Person, Stamp } from "../../src/types";
 import { makeApp, type TestApp } from "../helpers/app";
 
@@ -58,6 +59,39 @@ export async function codePath(app: TestApp, shower: Guest, eventId: string): Pr
   const href = html.match(/<a href="([^"]+)">Or open this link<\/a>/)?.[1];
   if (res.status !== 200 || href === undefined) throw new Error(`no code on the page (${res.status}): ${html.slice(0, 200)}`);
   return new URL(href).pathname;
+}
+
+/** The address behind the check-in code on the host's screen, as a path: "/c/<code>". The real door. */
+export async function doorPath(app: TestApp, host: Guest, eventId: string): Promise<string> {
+  const res = await app.request(`/e/${eventId}/host/code`, { as: host.cookie });
+  const html = await res.text();
+  const href = html.match(/<a href="([^"]+\/c\/[^"]+)">/)?.[1];
+  if (res.status !== 200 || href === undefined) throw new Error(`no check-in code on the host's screen (${res.status}): ${html.slice(0, 200)}`);
+  return new URL(href).pathname;
+}
+
+/**
+ * A phone scans the code on the host's screen, at the real door: the ticket of the form it lands on, and the
+ * cookie the door ties that ticket to ("name=value").
+ */
+export async function doorScan(app: TestApp, host: Guest, eventId: string, scanner?: Guest): Promise<{ ticket: string; doorCookie: string }> {
+  const res = await app.request(await doorPath(app, host, eventId), scanner ? { as: scanner.cookie } : {});
+  const html = await res.text();
+  const ticket = ticketIn(html);
+  const doorCookie = res.headers
+    .getSetCookie()
+    .map((line) => line.split(";")[0]?.trim() ?? "")
+    .find((pair) => pair !== "" && !pair.startsWith(`${COOKIE_NAME}=`));
+  if (res.status !== 200 || ticket === null || doorCookie === undefined) {
+    throw new Error(`the door gave no ticket (${res.status}): ${html.slice(0, 200)}`);
+  }
+  return { ticket, doorCookie };
+}
+
+/** The Cookie header of a browser: a person's session, if any, and any other cookies ("name=value"). */
+export function cookieHeader(session: Guest | undefined, ...others: string[]): Record<string, string> {
+  const pairs = [...(session ? [`${COOKIE_NAME}=${session.cookie}`] : []), ...others];
+  return pairs.length > 0 ? { cookie: pairs.join("; ") } : {};
 }
 
 /** The ticket in the form of a scan page, or null when the page has none. */

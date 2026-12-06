@@ -18,6 +18,9 @@ import {
   codeOn,
   codePath,
   confirm,
+  cookieHeader,
+  doorPath,
+  doorScan,
   type Guest,
   guestAt,
   justBefore,
@@ -659,21 +662,110 @@ describe("the limits", () => {
   });
 });
 
+// The door is the real one (the events slice): its code comes from the host's screen and its ticket from its own page.
 describe("a ticket of one slice is not a ticket of the other", () => {
-  it("a stamp_ticket cannot be used at POST /c", async () => {
-    const { app, ana, bruno, event } = await room();
-    const ticket = await scanFor(app, ana, bruno, event.id);
+  async function checkinOf(app: TestApp, eventId: string, personId: string): Promise<unknown> {
+    return app.db.first("SELECT person_id FROM checkins WHERE event_id = ? AND person_id = ?", eventId, personId);
+  }
+
+  it("a stamp_ticket cannot be used at POST /c: it checks nobody in and makes no account", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    const stampTicketOfBruno = await scanFor(app, ana, bruno, event.id);
+    // Mallory has an account and no check-in. She scanned the door too, so her browser holds the door's cookie.
+    const mallory = await app.addPerson({ name: "Mallory" });
+    const door = await doorScan(app, host, event.id, mallory);
+    const doorCookieName = door.doorCookie.slice(0, door.doorCookie.indexOf("="));
+    const forgedCookie = `${doorCookieName}=${stampTicketOfBruno.split(".")[3]}`;
     const before = await snapshot(app);
-    for (const as of [undefined, bruno.cookie]) {
-      const res = await app.request("/c", { as, form: { ticket, name: "Mallory" } });
-      expect(res.status).toBeGreaterThanOrEqual(400);
+    for (const session of [undefined, mallory, bruno]) {
+      for (const others of [[], [door.doorCookie], [forgedCookie]]) {
+        const res = await app.request("/c", {
+          form: { ticket: stampTicketOfBruno, name: "Mallory Two" },
+          headers: cookieHeader(session, ...others),
+        });
+        expect(res.status, `${session?.person.name}, ${others.length}`).toBe(400);
+      }
     }
     expect(await snapshot(app)).toBe(before);
+    expect(await checkinOf(app, event.id, mallory.person.id)).toBeNull();
+    // The same browser with the door's own ticket is let in: what was refused above is the ticket.
+    const real = await app.request("/c", { form: { ticket: door.ticket }, headers: cookieHeader(mallory, door.doorCookie) });
+    expect(real.status).toBe(303);
+    expect(await checkinOf(app, event.id, mallory.person.id)).not.toBeNull();
   });
 
-  it("a checkin_ticket cannot be used at POST /s", async () => {
-    const { app, bruno, event } = await room();
-    const ticket = await signCode(TEST_SECRET, { kind: "checkin_ticket", eventId: event.id, personId: "", iat: app.clock.now });
-    await refused(app, bruno.cookie, ticket, 400, "This form is not valid.");
+  it("the door refuses the kind itself: a ticket shaped like its own, with the cookie to match, signed as another kind", async () => {
+    const { app, host, event } = await room();
+    const mallory = await app.addPerson({ name: "Mallory" });
+    const door = await doorScan(app, host, event.id, mallory);
+    const doorCookieName = door.doorCookie.slice(0, door.doorCookie.indexOf("="));
+    // Everything a door ticket has: this event, this second, a nonce, and the same nonce in the door's cookie.
+    const nonce = "aaaabbbbcccc";
+    const headers = cookieHeader(mallory, `${doorCookieName}=${nonce}`);
+    const signed = (kind: CodeKind): Promise<string> => signCode(TEST_SECRET, { kind, eventId: event.id, personId: nonce, iat: app.clock.now });
+    const before = await snapshot(app);
+    for (const kind of ["stamp_ticket", "stamp", "checkin"] as const) {
+      const res = await app.request("/c", { form: { ticket: await signed(kind) }, headers });
+      expect(res.status, kind).toBe(400);
+    }
+    expect(await snapshot(app)).toBe(before);
+    // Only the kind differs from a ticket the door takes.
+    const res = await app.request("/c", { form: { ticket: await signed("checkin_ticket") }, headers });
+    expect(res.status).toBe(303);
+    expect(await checkinOf(app, event.id, mallory.person.id)).not.toBeNull();
+  });
+
+  it("a checkin_ticket cannot be used at POST /s: the real one from the door starts nothing", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    const door = await doorScan(app, host, event.id, bruno);
+    expect(door.ticket.startsWith("k.")).toBe(true);
+    const before = await snapshot(app);
+    for (const session of [bruno, ana, undefined]) {
+      for (const others of [[], [door.doorCookie]]) {
+        const res = await app.request("/s", { form: { ticket: door.ticket }, headers: cookieHeader(session, ...others) });
+        expect(res.status).toBe(400);
+        expect(await res.text()).toContain("This form is not valid.");
+      }
+    }
+    expect(await snapshot(app)).toBe(before);
+    expect(await allStamps(app)).toEqual([]);
+  });
+
+  it("POST /s refuses the kind itself: a ticket for these two people at this event, signed as a door ticket", async () => {
+    const { app, ana, bruno, event } = await room();
+    const signed = (kind: CodeKind): Promise<string> =>
+      signCode(TEST_SECRET, { kind, eventId: event.id, personId: ana.person.id + bruno.person.id, iat: app.clock.now });
+    for (const kind of ["checkin_ticket", "checkin", "stamp"] as const) {
+      await refused(app, bruno.cookie, await signed(kind), 400, "This form is not valid.");
+    }
+    expect(await allStamps(app)).toEqual([]);
+    // Only the kind differs from a ticket that starts a stamp.
+    const real = await signed("stamp_ticket");
+    expect(real).toBe(await ticketFor(app, event.id, ana, bruno));
+    expect((await app.request("/s", { as: bruno.cookie, form: { ticket: real } })).status).toBe(303);
+    expect(await allStamps(app)).toHaveLength(1);
+  });
+
+  it("the code on the host's screen is not a stamp code, and a stamp code is not a door code", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    const stranger = await app.addPerson({ name: "Stranger" });
+    const doorCode = (await doorPath(app, host, event.id)).slice("/c/".length);
+    const stampCodeOfAna = (await codePath(app, ana, event.id)).slice("/s/".length);
+    const before = await snapshot(app);
+    // The door's code, scanned as if it were a person's.
+    const atTheStamp = await app.request(`/s/${doorCode}`, { as: bruno.cookie });
+    expect(atTheStamp.status).toBe(400);
+    expect(ticketIn(await atTheStamp.text())).toBeNull();
+    // A person's code, scanned as if it were the door: no form, no ticket, and no cookie of the door.
+    for (const as of [stranger.cookie, undefined]) {
+      const atTheDoor = await app.request(`/c/${stampCodeOfAna}`, { as });
+      expect(atTheDoor.status).toBe(400);
+      expect(ticketIn(await atTheDoor.text())).toBeNull();
+      expect(atTheDoor.headers.getSetCookie()).toEqual([]);
+    }
+    expect(await snapshot(app)).toBe(before);
+    // Both codes are good where they belong.
+    expect((await app.request(`/c/${doorCode}`, { as: stranger.cookie })).status).toBe(200);
+    expect((await app.request(`/s/${stampCodeOfAna}`, { as: bruno.cookie })).status).toBe(200);
   });
 });

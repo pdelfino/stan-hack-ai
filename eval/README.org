@@ -86,7 +86,7 @@ Why half of the median:
 
 - After the walk, honest accounts end with nearly the same score, because the score is trust divided by stamps. The lowest honest attendee sits near 0.70 of the median on the baseline, and between 0.67 and 0.73 in the harder cases. Half of the median leaves room below every honest guest.
 - On the baseline three quarters of the fake accounts sit below a quarter of the median. A few sit higher (the highest near 0.85): those next to the attack edge. Half of the median catches 156 of 166 with 0 honest accounts flagged.
-- The cut is relative, so it does not depend on the number of hosts or the size of the graph. A fixed number would.
+- The cut is relative, so it does not depend on the size of the graph. A fixed number would. It is one cut for the whole graph, though: see "Rooms that share no guest" below.
 - A cut at a tenth of the median, tried first, flagged only a few fake accounts: too timid for a host to use.
 
 * One change to the plain method
@@ -98,4 +98,6 @@ The plain walk has a flaw on graphs with no odd loop, such as a host who stamped
 - *A dishonest host.* Trust starts at the hosts. A host who stamps a fake group directly hands it full trust. The defence is outside the detector: the operator approves hosts.
 - *A single fake account with real stamps.* One account that talks its way into a few stamps with honest guests looks like an honest guest. The method finds groups that hang off the room by few stamps, not one person who fooled two others.
 - *A small room.* Under 10 accounts with stamps the detector says nothing. With few accounts there is no "normal" score to compare against.
+- *Rooms that share no guest.* The walk spreads a host's trust over the stamps of that host's room, so when no guest went to two rooms, a score depends on how lively its room was, and one cut for every account compares rooms with each other. In a database with three quiet meetups (12 guests, about 22 stamps each) and one lively evening (30 guests, 168 stamps), all 30 honest guests of the evening fell under the cut (a reviewer's run on Sunday 2026-DECEMBER-06, rerun by the lead). The eval cannot show it: its five events are joined by the tenth of the attendees who go to a second one. A cut per room would end this and open another gap (a room where fake accounts are the majority). At the demo there is one room.
+- *A fake majority.* The median is taken over every account with stamps, fake ones included. When fake accounts outnumber the honest ones, the median moves toward their scores and fewer are flagged. In one room of 20 honest guests with groups of 8 fakes, each group tied to the room by one stamp (mean of 50 seeds): 16 of 16 fakes flagged, 14.8 of 24, 7.1 of 32, 5.4 of 48, and no honest guest. The baseline here has 166 fakes to 200 honest, just under that point.
 - *A group with many stamps into the room.* At 8 attack stamps per group only 55% of fake accounts rank below every honest guest. Each extra stamp an attacker gets from a real guest costs a real conversation, which is the point of a stamp, but the detector alone does not stop a patient group.

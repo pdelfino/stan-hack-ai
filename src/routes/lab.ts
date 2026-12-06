@@ -45,5 +45,5 @@ export const labPage: Handler = (_req, ctx) => {
 <p>The limit: a fake group that gets many honest attendees to stamp it looks honest.</p>
 <p><a href="/about">What a stamp says, and what it does not</a></p>
 </div>`;
-  return respondHtml(layout({ title: "The detector at work", body, wide: true, me: ctx.me }));
+  return respondHtml(layout({ title: "The detector at work", body, wide: true, me: ctx.me, origin: ctx.origin }));
 };

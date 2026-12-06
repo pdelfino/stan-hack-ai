@@ -6,6 +6,15 @@ import { TEST_ORIGIN } from "../helpers/app";
 /** The address of a page here, without its scheme, as a person would paste it into a query. */
 const OUR_PAGE = `${new URL(TEST_ORIGIN).host}/p/ana-k7qm`;
 
+/** Emoji made of several code points, joined by U+200D or spelled with tag characters. */
+const JOINED_EMOJI = [
+  ["a woman and a laptop", "\u{1F469}\u{200D}\u{1F4BB}"],
+  ["the same with a skin tone", "\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}"],
+  ["a family of three", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+  ["a heart on fire", "\u{2764}\u{FE0F}\u{200D}\u{1F525}"],
+  ["the flag of Scotland", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"],
+] as const;
+
 describe("cleanName", () => {
   it("trims and collapses the spaces inside", () => {
     expect(cleanName("  Ana   Souza  ")).toBe("Ana Souza");
@@ -26,14 +35,14 @@ describe("cleanName", () => {
 
   // Each of these draws nothing, so a name made of them looks blank on the host's list and on a page.
   const BLANK = [
-    ["U+3164, the Hangul filler", "ㅤ"],
-    ["U+115F, the Hangul choseong filler", "ᅟ"],
-    ["U+1160, the Hangul jungseong filler", "ᅠ"],
-    ["U+2800, the blank Braille pattern", "⠀"],
-    ["U+200D, the zero width joiner", "‍"],
-    ["U+00AD, the soft hyphen", "­"],
-    ["U+180E, the Mongolian vowel separator", "᠎"],
-    ["U+FFA0, the halfwidth Hangul filler", "ﾠ"],
+    ["U+3164, the Hangul filler", "\u{3164}"],
+    ["U+115F, the Hangul choseong filler", "\u{115F}"],
+    ["U+1160, the Hangul jungseong filler", "\u{1160}"],
+    ["U+2800, the blank Braille pattern", "\u{2800}"],
+    ["U+200D, the zero width joiner", "\u{200D}"],
+    ["U+00AD, the soft hyphen", "\u{AD}"],
+    ["U+180E, the Mongolian vowel separator", "\u{180E}"],
+    ["U+FFA0, the halfwidth Hangul filler", "\u{FFA0}"],
     ["U+E0000, the first tag character", "\u{E0000}"],
     ["U+E0041, a tag letter", "\u{E0041}"],
     ["U+E007F, the last tag character", "\u{E007F}"],
@@ -53,6 +62,21 @@ describe("cleanName", () => {
 
   it("refuses a name made of all of them together", () => {
     expect(cleanName(BLANK.map(([, blank]) => blank).join(""))).toBeNull();
+  });
+
+  it("removes U+200D and the tag characters that join no emoji", () => {
+    expect(cleanName("Ana\u{200D}")).toBe("Ana");
+    expect(cleanName("A\u{200D}na")).toBe("Ana");
+    expect(cleanName("Ana\u{200D}\u{1F4BB}")).toBe("Ana\u{1F4BB}");
+    expect(cleanName("\u{1F469}\u{200D}Ana")).toBe("\u{1F469}Ana");
+    expect(cleanName("Ana\u{E0067}\u{E0062}\u{E007F}")).toBe("Ana");
+    expect(cleanName("\u{200D}\u{200D}")).toBeNull();
+    expect(cleanName("\u{E0067}\u{E0062}\u{E007F}")).toBeNull();
+  });
+
+  it.each(JOINED_EMOJI)("keeps %s whole in a name", (_label, emoji) => {
+    expect(cleanName(`Ana ${emoji}`)).toBe(`Ana ${emoji}`);
+    expect(cleanName(`${emoji}Ana${emoji}`)).toBe(`${emoji}Ana${emoji}`);
   });
 
   it("keeps accents and emoji", () => {
@@ -91,6 +115,16 @@ describe("cleanTitle", () => {
     expect(cleanTitle(" ")).toBeNull();
   });
 
+  it.each(JOINED_EMOJI)("keeps %s unchanged", (_label, emoji) => {
+    expect(cleanTitle(`Pasta night ${emoji}`)).toBe(`Pasta night ${emoji}`);
+  });
+
+  it("keeps the blank characters a name loses: titles keep the set they had", () => {
+    expect(cleanTitle("Pasta\u{AD}night")).toBe("Pasta\u{AD}night");
+    expect(cleanTitle("Pasta\u{200D}night")).toBe("Pasta\u{200D}night");
+    expect(cleanTitle("Ana\u{200B}\u{2066}")).toBe("Ana");
+  });
+
   it("accepts a title at the limit and refuses one character more", () => {
     expect(TITLE_MAX).toBeGreaterThan(NAME_MAX);
     expect(cleanTitle("t".repeat(TITLE_MAX))).toBe("t".repeat(TITLE_MAX));
@@ -99,6 +133,10 @@ describe("cleanTitle", () => {
 });
 
 describe("cleanNote", () => {
+  it.each(JOINED_EMOJI)("keeps %s unchanged", (_label, emoji) => {
+    expect(cleanNote(`She fixed my bike ${emoji} in an hour.`)).toBe(`She fixed my bike ${emoji} in an hour.`);
+  });
+
   it("trims, keeps single spaces and removes control characters", () => {
     expect(cleanNote("  She fixed\n\nmy   bike\u0000 in an hour.  ")).toBe("She fixed my bike in an hour.");
   });

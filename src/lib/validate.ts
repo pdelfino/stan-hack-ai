@@ -2,30 +2,51 @@
 import { ALLOWED_LINK_HOSTS, LINK_MAX, NAME_MAX, NOTE_MAX, TITLE_MAX } from "../config";
 
 /**
- * Characters that hide or reorder text, or draw nothing: direction marks and overrides, the zero width space and
- * joiner, the word joiner, the byte order mark, the soft hyphen, the Mongolian vowel separator, the Hangul fillers,
- * the blank Braille pattern and the tag characters. A name made only of these would look blank.
+ * Characters that hide or reorder text, removed from every line of text: direction marks and overrides, the zero
+ * width space, the word joiner, the byte order mark.
  */
-const INVISIBLE =
-  /[­؜ᅟᅠ᠎​‎‏‪-‮⁠⁦-⁩⠀ㅤ﻿ﾠ\u{E0000}-\u{E007F}]|‍/gu;
+const INVISIBLE = /[\u{61C}\u{200B}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2060}\u{2066}-\u{2069}\u{FEFF}]/gu;
 
-/** One line of text: every run of spaces, tabs and line breaks becomes one space. Null when empty or longer than max. */
-function cleanText(input: string | undefined, max: number): string | null {
+/**
+ * In a name only, the characters that draw nothing, so a name made of them would look blank: the Hangul fillers,
+ * the blank Braille pattern, the soft hyphen, the Mongolian vowel separator, the zero width joiner and the tag
+ * characters. Titles and sentences keep them: there they join emoji (a woman and a laptop) and spell flags.
+ * In a name too, an emoji sequence keeps them: emoji joined by U+200D (each one may carry U+FE0F or a skin tone),
+ * and a flag made of U+1F3F4, tag characters and the cancel tag. Groups 1 and 2 are those sequences, kept whole.
+ */
+const NAME_BLANK =
+  /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})|(\p{Extended_Pictographic}[\u{FE0F}\u{1F3FB}-\u{1F3FF}]?(?:\u{200D}\p{Extended_Pictographic}[\u{FE0F}\u{1F3FB}-\u{1F3FF}]?)+)|[\u{AD}\u{115F}\u{1160}\u{180E}\u{2800}\u{3164}\u{FFA0}\u{E0000}-\u{E007F}]|\u{200D}/gu;
+
+/** The name's own step: drops NAME_BLANK characters and keeps the emoji sequences it matches. */
+function dropBlank(text: string): string {
+  return text.replace(NAME_BLANK, (_all, flag: string | undefined, joined: string | undefined) => flag ?? joined ?? "");
+}
+
+/**
+ * One line of text: every run of spaces, tabs and line breaks becomes one space. Null when empty or longer than max.
+ * extra is one more removal, run with the others, before the spaces are collapsed and the ends trimmed.
+ */
+function cleanText(input: string | undefined, max: number, extra: (text: string) => string = (text) => text): string | null {
   if (typeof input !== "string") return null;
-  const text = input
-    .normalize("NFC")
-    .replace(/\s+/g, " ")
-    .replace(/[\p{Cc}\p{Cs}]/gu, "") // control characters, and half of a broken emoji
-    .replace(INVISIBLE, "")
+  const text = extra(
+    input
+      .normalize("NFC")
+      .replace(/\s+/g, " ")
+      .replace(/[\p{Cc}\p{Cs}]/gu, "") // control characters, and half of a broken emoji
+      .replace(INVISIBLE, ""),
+  )
     .replace(/ {2,}/g, " ")
     .trim();
   if (text === "" || text.length > max) return null;
   return text;
 }
 
-/** A person's name: trimmed, inner spaces collapsed, control characters removed. Null when empty or longer than NAME_MAX. */
+/**
+ * A person's name: trimmed, inner spaces collapsed, control characters removed, and the characters that draw
+ * nothing removed (NAME_BLANK), so a name cannot look blank. Null when empty or longer than NAME_MAX.
+ */
 export function cleanName(input: string | undefined): string | null {
-  return cleanText(input, NAME_MAX);
+  return cleanText(input, NAME_MAX, dropBlank);
 }
 
 /** An event title or a city: same cleaning as a name, at most TITLE_MAX. */

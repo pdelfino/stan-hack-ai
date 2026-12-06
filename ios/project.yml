@@ -1,0 +1,72 @@
+# The iPhone app of Thomas. Generate the Xcode project with `xcodegen generate` (see README.org).
+# No development team here: pass DEVELOPMENT_TEAM on the xcodebuild command line to sign.
+name: Thomas
+options:
+  bundleIdPrefix: dev.thomasmet
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Thomas:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Thomas
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.thomasmet.app
+        PRODUCT_NAME: Thomas
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: Thomas/Info.plist
+        # The address the app opens. Override on the command line to use a local server:
+        # xcodebuild ... THOMAS_BASE_URL=http://localhost:8787
+        THOMAS_BASE_URL: https://thomas.pdelfino.workers.dev
+    info:
+      path: Thomas/Info.plist
+      properties:
+        CFBundleDisplayName: Thomas
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ThomasBaseURL: $(THOMAS_BASE_URL)
+        NSCameraUsageDescription: To scan a code. No picture is kept.
+        NSNearbyInteractionUsageDescription: To measure how far this phone is from the other phone of a stamp.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UILaunchScreen:
+          UIColorName: Paper
+        UIUserInterfaceStyle: Light
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSupportsIndirectInputEvents: true
+  ThomasTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ThomasTests
+    dependencies:
+      - target: Thomas
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.thomasmet.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Thomas.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Thomas
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  Thomas:
+    shared: true
+    build:
+      targets:
+        Thomas: all
+        ThomasTests: [test]
+    test:
+      targets:
+        - ThomasTests
+      gatherCoverageData: false

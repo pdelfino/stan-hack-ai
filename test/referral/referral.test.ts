@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import { CLAIM } from "../../src/brand";
 import { NOTE_MAX, STAMP_TTL_SECONDS } from "../../src/config";
+import { templateNote } from "../../src/domain/note";
 import { productClaimIn } from "../../src/domain/referrals";
+import { formatDate } from "../../src/ui/layout";
 import type { Referral } from "../../src/types";
 import { makeApp, TEST_ORIGIN, type TestApp } from "../helpers/app";
 
@@ -197,7 +199,12 @@ describe("POST /referrals: the note to forward", () => {
     r.app.outbound.handler = (url) => {
       urls.push(url);
       return Response.json({
-        choices: [{ message: { content: "I met Bo Chen at Bread Night. We talked about sourdough starters." } }],
+        choices: [
+          {
+            finish_reason: "stop",
+            message: { content: "I met Bo Chen in person at Bread Night. We talked about sourdough starters." },
+          },
+        ],
       });
     };
     const row = await anaWrites(r);
@@ -205,6 +212,48 @@ describe("POST /referrals: the note to forward", () => {
     expect(row.note_source).toBe("model");
     expect(row.forward_note).toContain("sourdough starters");
     expect(row.forward_note.endsWith(`${TEST_ORIGIN}/r/${row.slug}`)).toBe(true);
+  });
+
+  it("stores the template when the model's answer was cut, and logs one line that names nothing", async () => {
+    const r = await room();
+    const key = "not-a-real-key-stand-in";
+    r.app.env.OPENROUTER_API_KEY = key;
+    r.app.env.OPENROUTER_EFFORT = " Medium ";
+    const sent: string[] = [];
+    r.app.outbound.handler = (_url, init) => {
+      sent.push(String(init?.body));
+      return Response.json({
+        choices: [{ finish_reason: "length", message: { content: "I met Bo Chen at Bread Night" } }],
+        usage: { completion_tokens: 2000, completion_tokens_details: { reasoning_tokens: 1990 } },
+      });
+    };
+    const logged: string[] = [];
+    r.app.deps.log = (line) => logged.push(line);
+    const sentence = "Bo showed me how to fold tortellini in ten seconds.";
+    const row = await anaWrites(r, sentence);
+
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!).reasoning).toEqual({ effort: "medium", exclude: true });
+    expect(row.note_source).toBe("template");
+    expect(row.forward_note).toBe(
+      templateNote({
+        authorName: "Ana Souza",
+        subjectName: "Bo Chen",
+        eventTitle: "Bread Night",
+        city: "Toronto",
+        date: formatDate(r.stamp.completed_at ?? r.stamp.created_at),
+        noteRaw: sentence,
+        link: `${TEST_ORIGIN}/r/${row.slug}`,
+      }),
+    );
+    expect(logged).toHaveLength(1);
+    const line = logged[0]!;
+    expect(line).toContain("why=cut");
+    expect(line).toContain("finish=length");
+    expect(line).toContain("effort=medium");
+    for (const secret of [key, "Ana", "Souza", "Bo", "Chen", "Bread Night", "Toronto", sentence, "tortellini"]) {
+      expect(line).not.toContain(secret);
+    }
   });
 });
 

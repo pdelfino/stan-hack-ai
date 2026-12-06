@@ -37,6 +37,7 @@ export default {
       now: () => Math.floor(Date.now() / 1000),
       fetch: (input, init) => fetch(input, init),
       waitUntil: (work) => execution.waitUntil(work),
+      log: (line) => console.log(line),
     });
   },
 };

@@ -206,7 +206,13 @@ export const createReferral: Handler = async (req, ctx) => {
 
   const slug = newId();
   const result = await writeNote(
-    { fetch: ctx.fetch, apiKey: ctx.env.OPENROUTER_API_KEY, model: ctx.env.OPENROUTER_MODEL },
+    {
+      fetch: ctx.fetch,
+      apiKey: ctx.env.OPENROUTER_API_KEY,
+      model: ctx.env.OPENROUTER_MODEL,
+      effort: ctx.env.OPENROUTER_EFFORT,
+      log: ctx.log,
+    },
     {
       authorName: me.name,
       subjectName: subject.name,

@@ -79,6 +79,29 @@ describe("filterNote", () => {
   it("returns an empty string when nothing stays", () => {
     expect(filterNote("A lovely afternoon.", facts())).toBe("");
   });
+
+  it.each([
+    ["with spaces", "Her cooking videos — she edits them herself."],
+    ["without spaces", "Her cooking videos—she edits them herself."],
+    ["as a horizontal bar", "Her cooking videos ― she edits them herself."],
+    ["doubled", "Her cooking videos —— she edits them herself."],
+    ["doubled with a space between", "Her cooking videos — ― she edits them herself."],
+    ["after a comma", "Her cooking videos, — she edits them herself."],
+    ["right after a comma", "Her cooking videos,—she edits them herself."],
+  ])("turns an em dash %s into a comma and keeps the sentence", (_label, draft) => {
+    expect(filterNote(draft, facts())).toBe("Her cooking videos, she edits them herself.");
+  });
+
+  it("drops a last sentence that has no end punctuation: the answer was cut there", () => {
+    expect(filterNote("Her cooking videos are worth a look. She edits her cooking", facts())).toBe(
+      "Her cooking videos are worth a look.",
+    );
+    expect(filterNote("I met Ana Kim at HackAI Toronto", facts())).toBe("");
+  });
+
+  it("keeps a last sentence that ends with a closing quote or bracket", () => {
+    expect(filterNote("She edits her cooking videos (all of them.)", facts())).toBe("She edits her cooking videos (all of them.)");
+  });
 });
 
 describe("filterNote against hidden claims", () => {

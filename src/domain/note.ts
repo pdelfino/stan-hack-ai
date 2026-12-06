@@ -2,7 +2,7 @@
 // The note a supporter forwards to a friend. A model drafts it; code decides what stays.
 // The model is never trusted with a claim: a sentence survives only if it is anchored in what the supporter typed.
 import { APP_NAME } from "../brand";
-import { DEFAULT_NOTE_MODEL, NOTE_TIMEOUT_MS } from "../config";
+import { DEFAULT_NOTE_EFFORT, DEFAULT_NOTE_MODEL, NOTE_TIMEOUT_MS } from "../config";
 import type { Deps } from "../types";
 
 export interface NoteFacts {
@@ -18,14 +18,32 @@ export interface NoteFacts {
   link: string;
 }
 
+/** Why the note came out as it did. One word, for the operator's log. */
+export type NoteWhy =
+  | "ok"
+  | "no_key"
+  | "no_anchor"
+  | "status"
+  | "timeout"
+  | "threw"
+  | "no_text"
+  | "cut"
+  | "filtered"
+  | "bar"
+  | "key";
+
 export interface NoteResult {
   text: string;
   source: "model" | "template";
+  why: NoteWhy;
 }
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const MAX_SENTENCES = 3;
 const MAX_CHARS = 400;
+// Thinking and the note share this limit, and the filter cuts the note itself.
+const NOTE_MAX_TOKENS = 2000;
+const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 /**
  * Words of 4 letters or more that carry no content of their own. A sentence of the model that shares only these
@@ -214,6 +232,8 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
  *     verified, certified, guarantee, trusted, trustworthy, authentic, legit, official, human, real person.
  *   - At most 3 sentences and 400 characters in total; what goes beyond is dropped from the end.
  *   - Links in the draft are removed: the only link is the one the code appends.
+ *   - An em dash (U+2014 or U+2015) becomes a comma and a space before the split, so its sentence is not lost.
+ *   - A last sentence with no end punctuation is dropped: the answer was cut there.
  *
  * This is a seatbelt, not a wall. After folding the draft (NFKC, invisible format characters removed) it drops a
  * sentence on any of these rules:
@@ -232,6 +252,8 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
  */
 export function filterNote(draft: string, facts: NoteFacts): string {
   const cleaned = normalizeDraft(draft)
+    // The model likes dashes. One would drop its whole sentence, so it becomes a comma.
+    .replace(/\s*[—―]\s*/g, ", ")
     // A link swallows the punctuation after it; give the end of the sentence back.
     .replace(LINK, (link) => ` ${link.match(/[.!?,;:)]*$/)?.[0] ?? ""}`)
     .replace(/\p{Extended_Pictographic}/gu, " ")
@@ -241,8 +263,12 @@ export function filterNote(draft: string, facts: NoteFacts): string {
     .replace(/^["'“‘]+|["'”’]+$/g, "")
     .trim();
   const anchors = contentWords(facts.noteRaw);
+  const sentences = splitSentences(cleaned);
+  // An answer cut by the token limit ends inside a sentence: that sentence goes.
+  const last = sentences[sentences.length - 1];
+  if (last !== undefined && !hasEndPunctuation(last)) sentences.pop();
   const kept: string[] = [];
-  for (const raw of splitSentences(cleaned)) {
+  for (const raw of sentences) {
     const sentence = raw.replace(/\s+([.!?,;:])/g, "$1").trim();
     if (words(sentence).length === 0) continue;
     if (hasStrayCharacter(sentence) || hasDisallowedLetter(sentence, facts)) continue;
@@ -259,7 +285,10 @@ function buildMessages(facts: NoteFacts): { role: "system" | "user"; content: st
   const system = [
     `You write a short note that ${facts.authorName} will forward to a friend.`,
     `Write in the first person, as ${facts.authorName}, speaking to the friend.`,
-    "Two or three short sentences, plain words.",
+    `Say that you met ${facts.subjectName} in person, with the words "in person", and name ${facts.subjectName}.`,
+    "Keep the writer's sentence: its meaning and most of its own words.",
+    "Two or three short sentences, plain words. End every sentence with a full stop.",
+    "Use only full stops and commas: no dashes, no semicolons, no brackets, no quotation marks.",
     "Use only what you are given: the two names, the event, the city, the date and the sentence the writer typed.",
     "Add no praise, no quality and no fact the writer did not write.",
     "No emojis, no hashtags, no links, no web addresses. A link is added after your text.",
@@ -283,11 +312,27 @@ function buildMessages(facts: NoteFacts): { role: "system" | "user"; content: st
   ];
 }
 
+/** The effort sent to the model: deps.effort trimmed and in lower case when it is a known value, else the default. */
+export function noteEffort(effort: string | undefined): string {
+  const e = effort?.trim().toLowerCase() ?? "";
+  return EFFORTS.has(e) ? e : DEFAULT_NOTE_EFFORT;
+}
+
+/** What came back from the model. Only status, finish and the token counts reach the log, never the content. */
+interface ModelAnswer {
+  status: number;
+  finish: unknown;
+  out: unknown;
+  think: unknown;
+  content: string | null;
+}
+
 async function askModel(
-  deps: { fetch: Deps["fetch"]; apiKey: string; model: string | undefined },
+  deps: { fetch: Deps["fetch"]; apiKey: string; model: string; effort: string },
   facts: NoteFacts,
   signal: AbortSignal,
-): Promise<string | null> {
+  seen: Partial<ModelAnswer>,
+): Promise<ModelAnswer> {
   const res = await deps.fetch(OPENROUTER_URL, {
     method: "POST",
     headers: {
@@ -296,56 +341,136 @@ async function askModel(
       "X-Title": APP_NAME,
     },
     body: JSON.stringify({
-      model: deps.model || DEFAULT_NOTE_MODEL,
+      model: deps.model,
       messages: buildMessages(facts),
-      max_tokens: 200,
-      temperature: 0.4,
+      max_tokens: NOTE_MAX_TOKENS,
+      reasoning: { effort: deps.effort, exclude: true },
     }),
     signal,
   });
-  if (res.status !== 200) return null;
-  const data = (await res.json()) as { choices?: { message?: { content?: unknown } }[] };
-  const content = data?.choices?.[0]?.message?.content;
-  return typeof content === "string" && content.trim() ? content : null;
+  seen.status = res.status;
+  if (res.status !== 200) return { status: res.status, finish: undefined, out: undefined, think: undefined, content: null };
+  const data = (await res.json()) as {
+    choices?: { finish_reason?: unknown; message?: { content?: unknown } }[];
+    usage?: { completion_tokens?: unknown; completion_tokens_details?: { reasoning_tokens?: unknown } };
+  };
+  const choice = data?.choices?.[0];
+  const content = choice?.message?.content;
+  return {
+    status: res.status,
+    finish: choice?.finish_reason,
+    out: data?.usage?.completion_tokens,
+    think: data?.usage?.completion_tokens_details?.reasoning_tokens,
+    content: typeof content === "string" && content.trim() ? content : null,
+  };
+}
+
+/** A value from outside printed only when it matches a short safe pattern, else "other"; "-" when absent. */
+function safeField(value: unknown, pattern: RegExp): string {
+  if (value === undefined || value === null) return "-";
+  return typeof value === "string" && pattern.test(value) ? value : "other";
+}
+
+function countField(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value) ? String(Math.trunc(value)) : "-";
+}
+
+/** The operator's line. It holds no key, no name, no event, no city and no text a person or the model wrote. */
+function logLine(result: NoteResult, answer: Partial<ModelAnswer>, model: string, effort: string): string {
+  return [
+    "note",
+    `source=${result.source}`,
+    `why=${result.why}`,
+    `status=${countField(answer.status)}`,
+    `finish=${safeField(answer.finish, /^[a-z_]{1,32}$/)}`,
+    `out=${countField(answer.out)}`,
+    `think=${countField(answer.think)}`,
+    `model=${safeField(model, /^[A-Za-z0-9./:_-]{1,100}$/)}`,
+    `effort=${effort}`,
+  ].join(" ");
+}
+
+/**
+ * The bar a note of the model must clear to be used instead of the template: it says "in person", it names the
+ * person met, and it carries at least half of the content words of the writer's sentence.
+ */
+function clearsBar(kept: string, facts: NoteFacts): boolean {
+  if (!containsPhrase(kept, "in person")) return false;
+  const keptWords = new Set(words(kept));
+  if (!words(facts.subjectName).some((w) => w.length >= 2 && keptWords.has(w))) return false;
+  const anchors = [...contentWords(facts.noteRaw)];
+  const carried = anchors.filter((w) => keptWords.has(w)).length;
+  return carried * 2 >= anchors.length;
 }
 
 /**
  * Writes the note. With a key: one request to OpenRouter (POST https://openrouter.ai/api/v1/chat/completions,
  * model from deps.model or DEFAULT_NOTE_MODEL, a limit of NOTE_TIMEOUT_MS), then filterNote, then the link
  * appended on its own at the end. source is "model".
- * The template is used instead (source "template") when: there is no key, the answer is not a 200, the request
- * times out or throws, the answer has no text, or nothing survives the filter.
+ * The request asks for reasoning at deps.effort (see noteEffort), excluded from the answer, within NOTE_MAX_TOKENS.
+ * The template is used instead (source "template") when: there is no key, the writer's sentence has no content
+ * word (no request is sent), the answer is not a 200, the request times out or throws, finish_reason is not "stop",
+ * the answer has no text, nothing survives the filter, the kept text misses the bar (clearsBar), or it holds the key.
+ * Calls deps.log exactly once with one line (logLine); a log that throws changes nothing.
  * Never throws. The key is sent only in the Authorization header and never logged.
  */
 export async function writeNote(
-  deps: { fetch: Deps["fetch"]; apiKey: string | undefined; model: string | undefined },
+  deps: {
+    fetch: Deps["fetch"];
+    apiKey: string | undefined;
+    model: string | undefined;
+    effort?: string;
+    log?: (line: string) => void;
+  },
   facts: NoteFacts,
 ): Promise<NoteResult> {
-  const fallback = (): NoteResult => ({ text: templateNote(facts), source: "template" });
+  const model = deps.model || DEFAULT_NOTE_MODEL;
+  const effort = noteEffort(deps.effort);
+  const answer: Partial<ModelAnswer> = {};
+  const finish = (result: NoteResult): NoteResult => {
+    try {
+      deps.log?.(logLine(result, answer, model, effort));
+    } catch {
+      // The log is for the operator. It never changes the note.
+    }
+    return result;
+  };
+  const fallback = (why: NoteWhy): NoteResult => finish({ text: templateNote(facts), source: "template", why });
+
   const apiKey = deps.apiKey?.trim();
-  if (!apiKey) return fallback();
+  if (!apiKey) return fallback("no_key");
+  if (contentWords(facts.noteRaw).size === 0) return fallback("no_anchor");
 
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
+      timedOut = true;
       controller.abort();
       resolve(null);
     }, NOTE_TIMEOUT_MS);
   });
+  let got: ModelAnswer | null;
   try {
-    const draft = await Promise.race([
-      askModel({ fetch: deps.fetch, apiKey, model: deps.model }, facts, controller.signal),
+    got = await Promise.race([
+      askModel({ fetch: deps.fetch, apiKey, model, effort }, facts, controller.signal, answer),
       timeout,
     ]);
-    if (!draft) return fallback();
-    const kept = filterNote(draft, facts);
-    if (!kept || kept.includes(apiKey)) return fallback();
-    return { text: `${kept} ${facts.link}`, source: "model" };
   } catch {
     // Errors are not logged: an error from the request could carry its headers.
-    return fallback();
+    return fallback(timedOut ? "timeout" : "threw");
   } finally {
     clearTimeout(timer);
   }
+  if (!got) return fallback("timeout");
+  Object.assign(answer, got);
+  if (got.status !== 200) return fallback("status");
+  if (got.finish !== "stop") return fallback("cut");
+  if (!got.content) return fallback("no_text");
+  const kept = filterNote(got.content, facts);
+  if (!kept) return fallback("filtered");
+  if (kept.includes(apiKey)) return fallback("key");
+  if (!clearsBar(kept, facts)) return fallback("bar");
+  return finish({ text: `${kept} ${facts.link}`, source: "model", why: "ok" });
 }

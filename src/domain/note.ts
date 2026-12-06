@@ -253,7 +253,7 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
 export function filterNote(draft: string, facts: NoteFacts): string {
   const cleaned = normalizeDraft(draft)
     // The model likes dashes. One would drop its whole sentence, so it becomes a comma.
-    .replace(/\s*[—―]\s*/g, ", ")
+    .replace(/\s*[\u2014\u2015]\s*/g, ", ")
     // A link swallows the punctuation after it; give the end of the sentence back.
     .replace(LINK, (link) => ` ${link.match(/[.!?,;:)]*$/)?.[0] ?? ""}`)
     .replace(/\p{Extended_Pictographic}/gu, " ")

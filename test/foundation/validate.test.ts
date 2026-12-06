@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ALLOWED_LINK_HOSTS, LINK_MAX, NAME_MAX, NOTE_MAX, TITLE_MAX } from "../../src/config";
 import { cleanLink, cleanName, cleanNote, cleanTitle } from "../../src/lib/validate";
+import { TEST_ORIGIN } from "../helpers/app";
+
+/** The address of a page here, without its scheme, as a person would paste it into a query. */
+const OUR_PAGE = `${new URL(TEST_ORIGIN).host}/p/ana-k7qm`;
 
 describe("cleanName", () => {
   it("trims and collapses the spaces inside", () => {
@@ -91,7 +95,7 @@ describe("cleanLink", () => {
     ["  https://github.com/ana  ", "https://github.com/ana"],
     ["HTTPS://GitHub.com/Ana", "https://github.com/Ana"],
     ["x.com/ana", "https://x.com/ana"],
-    ["https://ana.substack.com/p/hello?utm=1#top", "https://ana.substack.com/p/hello?utm=1#top"],
+    ["https://ana.substack.com/p/hello?utm=1#top", "https://ana.substack.com/p/hello"],
     ["linktr.ee/ana", "https://linktr.ee/ana"],
     ["https://github.com:443/ana", "https://github.com/ana"],
   ])("accepts %s", (input, expected) => {
@@ -165,6 +169,27 @@ describe("cleanLink", () => {
       expect(cleanLink(`https://${host}.example.org/ana`)).toBeNull();
       expect(cleanLink(`https://not${host}/ana`)).toBeNull();
     }
+  });
+
+  it("keeps no query: a link with one is accepted and stored as its origin and path", () => {
+    expect(cleanLink(`github.com/famous?tab=repositories&q=${OUR_PAGE}`)).toBe("https://github.com/famous");
+    expect(cleanLink("https://www.instagram.com/ana.souza/?hl=en")).toBe("https://www.instagram.com/ana.souza/");
+    expect(cleanLink("https://stan.store/ana?")).toBe("https://stan.store/ana");
+    for (const host of ALLOWED_LINK_HOSTS) {
+      expect(cleanLink(`https://${host}/famous?q=${OUR_PAGE}`)).toBe(`https://${host}/famous`);
+    }
+  });
+
+  it("keeps no fragment", () => {
+    expect(cleanLink(`https://linktr.ee/ana#${OUR_PAGE}`)).toBe("https://linktr.ee/ana");
+    expect(cleanLink("x.com/ana#")).toBe("https://x.com/ana");
+    expect(cleanLink("https://github.com/ana?q=1#top")).toBe("https://github.com/ana");
+  });
+
+  it("leaves an honest link as it is", () => {
+    expect(cleanLink("https://instagram.com/ana")).toBe("https://instagram.com/ana");
+    expect(cleanLink("https://www.youtube.com/@ana")).toBe("https://www.youtube.com/@ana");
+    expect(cleanLink("https://www.linkedin.com/in/ana-souza/")).toBe("https://www.linkedin.com/in/ana-souza/");
   });
 
   it("what it returns is safe to clean again", () => {

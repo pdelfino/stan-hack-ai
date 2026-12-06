@@ -17,4 +17,7 @@
   // Secrets, set on the worker and never in this repository:
   //   CODE_SECRET          the key that signs the codes
   //   OPENROUTER_API_KEY   optional; without it the note to forward comes from a template
+  // Settings, optional, with their defaults in src/config.ts:
+  //   OPENROUTER_MODEL     the model that writes the note
+  //   OPENROUTER_EFFORT    how much that model may think before it writes
 }

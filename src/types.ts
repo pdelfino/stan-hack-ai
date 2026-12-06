@@ -40,7 +40,10 @@ export interface Env {
   APP_ORIGIN?: string;
   /** Optional. Without it the note to forward comes from a template. */
   OPENROUTER_API_KEY?: string;
+  /** Optional. Another model for the note. Unset: DEFAULT_NOTE_MODEL in src/config.ts. */
   OPENROUTER_MODEL?: string;
+  /** Optional. How much that model may think before it writes: "none", "low", "medium", "high". Unset: DEFAULT_NOTE_EFFORT. */
+  OPENROUTER_EFFORT?: string;
 }
 
 /** What the entry point is given. Tests pass a sql.js database, a fixed clock and a fake fetch. */
@@ -52,6 +55,11 @@ export interface Deps {
   /** Outbound requests (the model, the link check). */
   fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
   waitUntil: (work: Promise<unknown>) => void;
+  /**
+   * Optional. One line for the operator's log. Never a key, a name, or a text that a person typed.
+   * The entry point sends it to the worker's log. Tests leave it out, or pass their own to read the lines.
+   */
+  log?: (line: string) => void;
 }
 
 export interface Ctx extends Deps {

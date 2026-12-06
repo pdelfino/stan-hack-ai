@@ -55,6 +55,11 @@ export const MATCH_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 /** The model that writes the note to forward, through OpenRouter. */
 export const DEFAULT_NOTE_MODEL = "anthropic/claude-sonnet-5.5";
+/**
+ * How much that model may think before it writes. This model always thinks, and "low" is the least it accepts.
+ * Thinking counts against the limit of the answer, so an answer can be cut before its first sentence ends.
+ */
+export const DEFAULT_NOTE_EFFORT = "low";
 export const NOTE_TIMEOUT_MS = 6000;
 
 export const COOKIE_NAME = "thomas_key";

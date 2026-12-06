@@ -254,6 +254,22 @@ describe("GET /p/:slug, the door and the stamps to a host", () => {
     expect(text).not.toContain("No path");
   });
 
+  it("keeps the door sentence after the guest stamps with the same host, and the count stays 1 of 2", async () => {
+    const { app, host, ana, event } = await room();
+    const before = visibleText((await page(app, `/p/${ana.slug}`)).html);
+    expect(before).toContain(door(ana.name));
+    expect(before).toContain(`1 of ${CONFIRMATIONS_FOR_MET}`);
+    app.clock.now += 60;
+    await app.addStamp(event.id, ana.id, host.id);
+    const { html } = await page(app, `/p/${ana.slug}`);
+    const after = visibleText(html);
+    expect(after.split(door(ana.name)).length).toBe(2);
+    expect(html).toContain("badge-pending");
+    expect(after).toContain(`1 of ${CONFIRMATIONS_FOR_MET}`);
+    expect(after).toContain("1 step from a host, through stamps.");
+    expect(after).not.toContain(host.name);
+  });
+
   it("two steps say steps, plural", async () => {
     const { app, host, ana, bruno, event } = await room();
     await app.addStamp(event.id, ana.id, bruno.id);

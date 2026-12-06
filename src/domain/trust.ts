@@ -11,6 +11,11 @@ export interface Confirmer {
   slug: string;
   /** "door": the host checked this person in at their event. "stamp": the two stamped each other. */
   how: "door" | "stamp";
+  /**
+   * True when this person is the host of an event where the confirmed person has an active check-in, whatever how says:
+   * a newer stamp with the same host replaces the door entry, and the door is still true.
+   */
+  atDoor: boolean;
   event: { id: string; title: string; city: string };
   /** When: the check-in time for the door, completed_at for a stamp. Seconds since 1970. */
   at: number;
@@ -100,7 +105,8 @@ export async function metBy(db: Db, personId: string, now: number): Promise<MetR
  *   - "stamp": the other person of each stamp that counts (listCountingStamps: complete, not expired, both check-ins
  *     active, neither person removed).
  * The host at the door and a stamp with that same host are one confirmer, not two. The same person met at two events is
- * also one. When a person confirmed in several ways, the entry kept is the newest (a stamp wins a tie).
+ * also one. When a person confirmed in several ways, the entry kept is the newest (a stamp wins a tie), and atDoor
+ * still says whether that person checked this one in at a door.
  * Two queries, whatever the number of confirmers.
  */
 export async function confirmersOf(db: Db, personId: string, now: number): Promise<Confirmer[]> {
@@ -123,6 +129,7 @@ export async function confirmersOf(db: Db, personId: string, now: number): Promi
     at: row.at,
   }));
 
+  const hosts = new Set(doors.map((row) => row.id));
   const best = new Map<string, Confirmer>();
   const consider = (row: ConfirmerRow, how: Confirmer["how"]): void => {
     const found = best.get(row.id);
@@ -133,6 +140,7 @@ export async function confirmersOf(db: Db, personId: string, now: number): Promi
       name: row.name,
       slug: row.slug,
       how,
+      atDoor: hosts.has(row.id),
       event: { id: row.event_id, title: row.title, city: row.city },
       at: row.at,
     });

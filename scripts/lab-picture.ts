@@ -183,7 +183,9 @@ export function drawLab(): Lab {
   // The events: one disc each, evenly around the middle, the first at the top.
   const eventAngle = (i: number): number => -Math.PI / 2 + (2 * Math.PI * i) / events.length;
   const discCentre = new Map<number, Point>();
-  events.forEach((e, i) => discCentre.set(e, onRoom(DISC_DISTANCE, eventAngle(i))));
+  events.forEach((e, i) => {
+    discCentre.set(e, onRoom(DISC_DISTANCE, eventAngle(i)));
+  });
 
   // The knots: a fan at the rim, centred on the direction of their event.
   const spread = (KNOT_SPREAD * Math.PI) / 180;
@@ -199,8 +201,8 @@ export function drawLab(): Lab {
     });
   });
 
-  // Inside each disc: the host in the middle, the people the host stamped nearest to it, the attendees a thread
-  // reaches on the edge that faces their knot, the others shuffled into the slots left.
+  // Inside each disc: the host in the middle, the attendees a thread reaches on the edge that faces their knot,
+  // the people the host stamped in the inner slots left, the others shuffled into the rest.
   for (const e of events) {
     const centre = discCentre.get(e)!;
     const host = hostOf.get(e)!;
@@ -258,14 +260,18 @@ export function drawLab(): Lab {
     }
     const inner = people.filter((p) => stampedByHost.has(p) && !pos.has(p));
     const innerSlots = [...free].sort((a, b) => a - b);
-    inner.forEach((p, i) => take(p, innerSlots[i]!));
+    inner.forEach((p, i) => {
+      take(p, innerSlots[i]!);
+    });
 
     const rest = shuffle(
       people.filter((p) => !pos.has(p)),
       rand,
     );
     const left = [...free].sort((a, b) => a - b);
-    rest.forEach((p, i) => take(p, left[i]!));
+    rest.forEach((p, i) => {
+      take(p, left[i]!);
+    });
   }
 
   // Each knot is a ring of its members, every pair joined; the members with a thread face the room.

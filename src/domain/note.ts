@@ -176,12 +176,79 @@ function contentWords(text: string): Set<string> {
   return new Set(words(text).filter((w) => w.length >= 4 && !STOP_WORDS.has(w)));
 }
 
-/** Splits on ".", "!" or "?" followed by a space or the end. */
+/**
+ * Splits on ".", "!" or "?" followed by a space or the end. Not after a single capital letter and its full stop
+ * (the initial in "Ana B. Souza", "J.R. Smith") or after Dr, Mr, Mrs, Ms, St, Jr, Sr, Vol or No and a full stop.
+ * The cost: a sentence that really ends with one of these ("Plan B.") is joined to the next one.
+ */
 export function splitSentences(text: string): string[] {
   return text
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?])(?<!(?:^|[^\p{L}\p{M}\p{N}])(?:\p{Lu}|Dr|Mr|Mrs|Ms|St|Jr|Sr|Vol|No)\.)\s+/u)
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
+}
+
+/** The marks around a protected input in the draft. Private use characters: no letter, no digit, no dot. */
+const MARK_OPEN = "";
+const MARK_CLOSE = "";
+const MARK_INDEX = 0xe100;
+/** Every character the marks use. The same characters in the model's draft become U+FFFD, a stray symbol. */
+const MARK_CHARACTERS = /[-]/g;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * What the person typed that the link removal or the split would break: each of the names, the event and the city
+ * that holds a full stop or a link-shaped word, as a whole, and each link-shaped word of every input, the writer's
+ * sentence included ("Node.js", "Stan.store"). Folded like the draft, longest first, one per spelling without case.
+ */
+function protectedInputs(facts: NoteFacts): string[] {
+  const values = [facts.subjectName, facts.eventTitle, facts.city, facts.authorName].map(normalizeDraft);
+  const found: string[] = [];
+  for (const value of values) if (value.includes(".") || new RegExp(LINK.source, "i").test(value)) found.push(value);
+  for (const value of [...values, normalizeDraft(facts.noteRaw)]) {
+    for (const link of value.match(LINK) ?? []) found.push(link.replace(/[.!?,;:)]+$/, ""));
+  }
+  const seen = new Set<string>();
+  return found
+    .map((s) => s.trim())
+    .filter((s) => /[\p{L}\p{N}]/u.test(s))
+    .filter((s) => {
+      const key = s.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Replaces each protected input found in the draft (without case, any run of spaces for a space) by a mark that
+ * the link removal and the split leave alone. A match must stand on its own: not glued to a letter, a digit or a
+ * dot, not after "/", ":", "@", "#", "?", "%", "&" or "=", not followed by a "/", ":", "?", "#", "%", "&" or "="
+ * with anything but a space after it, and not followed by a "." that goes on into a word. So
+ * "https://stan.store/x", "evil.Stan.store", "Stan.store/-x" and "Stan.store?ref" are still links the model added,
+ * and still removed; "on Stan.store." and "on Stan.store, she" keep the word.
+ * restore puts back the input as the person typed it.
+ */
+function protectInputs(text: string, facts: NoteFacts): { text: string; restore: (s: string) => string } {
+  const inputs = protectedInputs(facts);
+  let out = text.replace(MARK_CHARACTERS, "�");
+  inputs.forEach((input, i) => {
+    // 256 marks; a writer's sentence holds far fewer link-shaped words than that.
+    if (i > 0xff) return;
+    const body = escapeRegExp(input).replace(/ +/g, "\\s+");
+    const pattern = new RegExp(
+      `(?<![\\p{L}\\p{M}\\p{N}_.\\/:@#?%&=\\\\-])${body}(?![\\p{L}\\p{M}\\p{N}_@-]|[/:?#%&=]\\S|\\.[\\p{L}\\p{M}\\p{N}])`,
+      "giu",
+    );
+    out = out.replace(pattern, `${MARK_OPEN}${String.fromCharCode(MARK_INDEX + i)}${MARK_CLOSE}`);
+  });
+  const restore = (s: string) =>
+    s.replace(/([-])/g, (mark, index: string) => inputs[index.charCodeAt(0) - MARK_INDEX] ?? mark);
+  return { text: out, restore };
 }
 
 function hasEndPunctuation(text: string): boolean {
@@ -232,6 +299,10 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
  *     verified, certified, guarantee, trusted, trustworthy, authentic, legit, official, human, real person.
  *   - At most 3 sentences and 400 characters in total; what goes beyond is dropped from the end.
  *   - Links in the draft are removed: the only link is the one the code appends.
+ *   - Except what the person typed: a name, the event or the city with a full stop in it ("Ana B. Souza",
+ *     "St. Louis", "HackAI Toronto Vol. 2") and a link-shaped word of any input, the writer's sentence included
+ *     ("Node.js", "Stan.store"), is neither removed as a link nor split, and comes back as the person typed it.
+ *     A link the model adds around it ("https://stan.store/x", "Stan.store/x") is still removed.
  *   - A run of em dashes (U+2014 or U+2015), with any spaces and a comma just before it, becomes one comma and one
  *     space before the split, so its sentence is not lost.
  *   - A last sentence with no end punctuation is dropped: the answer was cut there.
@@ -252,7 +323,9 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
  * not to stop a person who works hard to write one (that person could type the claim in their own message anyway).
  */
 export function filterNote(draft: string, facts: NoteFacts): string {
-  const cleaned = normalizeDraft(draft)
+  // What the person typed is set aside before the link removal and the split, and put back after them.
+  const guarded = protectInputs(normalizeDraft(draft), facts);
+  const cleaned = guarded.text
     // The model likes dashes. One would drop its whole sentence, so it becomes a comma.
     .replace(/\s*,?\s*(?:[\u2014\u2015]\s*)+/g, ", ")
     // A link swallows the punctuation after it; give the end of the sentence back.
@@ -264,13 +337,13 @@ export function filterNote(draft: string, facts: NoteFacts): string {
     .replace(/^["'“‘]+|["'”’]+$/g, "")
     .trim();
   const anchors = contentWords(facts.noteRaw);
-  const sentences = splitSentences(cleaned);
+  // Every check below reads the sentence with the inputs back in place.
+  const sentences = splitSentences(cleaned).map((raw) => guarded.restore(raw.replace(/\s+([.!?,;:])/g, "$1").trim()));
   // An answer cut by the token limit ends inside a sentence: that sentence goes.
   const last = sentences[sentences.length - 1];
   if (last !== undefined && !hasEndPunctuation(last)) sentences.pop();
   const kept: string[] = [];
-  for (const raw of sentences) {
-    const sentence = raw.replace(/\s+([.!?,;:])/g, "$1").trim();
+  for (const sentence of sentences) {
     if (words(sentence).length === 0) continue;
     if (hasStrayCharacter(sentence) || hasDisallowedLetter(sentence, facts)) continue;
     if (findForbiddenClaim(sentence)) continue;

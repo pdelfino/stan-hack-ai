@@ -177,7 +177,7 @@ ${linkPreview(tabTitle, opts.origin)}<link rel="icon" href="${TAB_ICON}">
 <body${opts.wide ? raw(' class="wide"') : null}>
 <header class="top"><div class="top-in"><a class="brand" href="/">${brandMark()}${APP_NAME}</a>${nav}</div></header>
 <main class="page">${opts.body}</main>
-<footer class="foot"><div class="foot-in"><p>${ONE_CLAIM} <a href="/about">What that says, and what it does not</a></p></div></footer>
+<footer class="foot"><div class="foot-in"><p>${ONE_CLAIM} <a href="/about">What that says, and what it does not</a> · <a href="https://github.com/pdelfino/stan-hack-ai">Source code</a></p></div></footer>
 </body>
 </html>
 `;

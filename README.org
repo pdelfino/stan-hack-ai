@@ -124,7 +124,7 @@ The code was written by Claude Code agents, and the method is part of the entry.
 - A friend link counts opens and clicks by people only: a messaging app's link preview, a crawler or a prefetch gets the page but is not counted. A fetcher that hides what it is would still be counted.
 - Nothing needs to be installed, on purpose: a person at the door only scans a code. Thomas has no web app manifest either. A page added to a phone's home screen keeps its own sign-in, apart from the browser, so a code scanned with the camera would open in the browser as a stranger.
 - The distance between two phones is reported by the iPhone app. A changed app could report a false one. It is a note next to a stamp, not a gate. Both phones need the app and an ultra-wideband chip.
-- The iPhone app installs from Xcode only. Its measurement has not been tested between two phones yet: it is built, and not yet seen working.
+- The iPhone app installs from Xcode only. Its measurement was seen working once, on 2026-DECEMBER-06, between an iPhone 17 and an iPhone 17 Pro on the live app: the two phones sent 17 cm and 18 cm during one stamp. One test is not a study of how exact it is.
 
 * Shaped like, not built on
 The design is shaped like the Linux Foundation's First Person credentials: trust comes from people who met, not from a document or a scan of a face. The code is ours. Thomas does not use their software and does not claim to work with it.

@@ -22,13 +22,13 @@ When a page does not load, the app says so and offers "Try again". It loads agai
 - When the other phone does not have the app, the line says so after one minute, and the stamp works the same. The radio keeps listening: if the other phone comes later (its person pressed "The code matches" late), the measuring starts.
 - The radio stops when the page leaves the stamp, and after five minutes. Pressing "The code matches" does not stop it.
 - When the other phone is lost for a moment (its person left the app), the radio starts again on its own. Readings from a session already replaced are dropped.
-- On iOS 27.2 a touch crashed the app inside UIKit when the web view was made before the window. It is now made when the screen first shows it, and the UI test =ThomasUITests= taps the app to check. Fixed in the simulator; not yet tried on a phone.
+- On iOS 27.2 a touch crashed the app inside UIKit when the web view was made before the window. It is now made when the screen first shows it, and the UI test =ThomasUITests= taps the app to check. Fixed in the simulator, and then on two iPhones on iOS 27.2.1 (2026-DECEMBER-06), where a whole stamp with the distance worked.
 - It installs from Xcode only. It is not in the App Store.
 - Not tested between two phones yet. Until someone does, the measurement is built but not seen working.
 
 * The prototype
 
-=Prototype/= is a separate small app, named "Prototype" on the phone (scheme =ThomasPrototype=), that shows the stamp on two phones: one phone shows four characters and a QR code, the other scans it, both people read the characters aloud and press "The code matches". It is plain SwiftUI with no web view and no network, and it is not part of Thomas. Nothing is saved, and the distance on the stamp is simulated: a band on every screen says so. It exists because the real app crashes on touch on iOS 27.2.1, and the cause is not found yet.
+=Prototype/= is a separate small app, named "Prototype" on the phone (scheme =ThomasPrototype=), that shows the stamp on two phones: one phone shows four characters and a QR code, the other scans it, both people read the characters aloud and press "The code matches". It is plain SwiftUI with no web view and no network, and it is not part of Thomas. Nothing is saved, and the distance on the stamp is simulated: a band on every screen says so. It was made while the real app crashed on touch on iOS 27.2.1. That crash is now fixed (see the line above), and the prototype stays as a fallback for a demo.
 
 * Build
 

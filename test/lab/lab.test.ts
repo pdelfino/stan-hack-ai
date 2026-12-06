@@ -87,7 +87,7 @@ describe("GET /lab", () => {
     const html = await (await app.request("/lab")).text();
     expect(html).not.toMatch(/\sstyle\s*=/i);
     const text = html.replace(/<[^>]*>/g, " ").toLowerCase();
-    for (const word of ["verified", "certified", "human", "real person", "trusted", "—"]) {
+    for (const word of ["verified", "certified", "human", "real person", "trusted", String.fromCharCode(0x2014)]) {
       expect(text).not.toContain(word);
     }
   });

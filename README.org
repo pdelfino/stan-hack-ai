@@ -8,6 +8,13 @@
 
 /Seeing is believing./
 
+* In short
+- *What:* Thomas records one thing: that two people met in person, at an event with a host.
+- *How:* the host's screen checks you in at the door. When you meet someone, one phone shows a code, the other scans it, both read the same four characters aloud and confirm. That is a stamp.
+- *The badge:* once two different people have confirmed you, your page says M.E.T. (Met, at an Event, by Two).
+- *Why:* followers can be bought and faces generated; a meeting in a room cannot. A creator on Stan reaches new people through the people she met, with a link they forward.
+- *Try it:* https://pedrodelfino.com/thomas, on two phones. Nothing to install.
+
 The name comes from the apostle Thomas (John 20:24-29). He was not in the room when the others saw, and he would not take their word for it: "Unless I see, I will not believe." A week later he was in the room himself. That is the whole project: a follower count is someone else's word, and a stamp says you were in the room.
 
 Thomas records one thing: that two people met in person, at an event with a host. A person confirmed by two different people gets the badge M.E.T. (Met, at an Event, by Two). After a meeting, each person gets a link to send to friends. That is how a creator reaches new people through the people she already met.
@@ -26,6 +33,17 @@ Built at HackAI Toronto, hosted by Stan, on 2026-DECEMBER-05 and 06, by Pedro De
 [[file:docs/screens/phones.png]]
 
 /On the phones. The people and the event in these pictures are made up./
+
+* Words used here
+| Word | Meaning |
+|------+---------|
+| Host | A person who opens an event. A host is approved by hand, one by one. |
+| Door, check-in | Scanning the code on the host's screen. It says you came in at that event. |
+| Stamp | Two people at the same event confirm each other: one scans the other's code and both confirm the same four characters. |
+| Confirmer | A person who confirmed you: the host at the door, or the other person of a stamp. |
+| M.E.T. | The badge: two different confirmers. The host who checked you in and then stamped you counts once. |
+| Friend link | =/r/<slug>=: what you send a friend after a stamp. Who you met, where, when, and your sentence about it. |
+| Detector | A ranking (SybilRank) that follows trust from hosts along stamps and flags groups that mostly stamp each other. |
 
 * Why
 In October 2026 comedians found their jokes retold, joke for joke, by accounts with generated faces ([[https://www.chortle.co.uk/about/2026/10/08/61797/ai][Chortle, 2026-OCTOBER-08]]). Followers can be bought. Faces and voices can be generated. A meeting in a room cannot. A creator who hosts events has a kind of proof that no fake account can copy, and today nothing records it.
@@ -49,7 +67,7 @@ The brief: "Make a software or tool that enables you to reach people through tho
 * The iPhone app, an extra
 Nothing needs to be installed, and that stays the way in. The repository also holds a small iPhone app (=ios/=) around the same pages. It has a scanner of its own, and it adds one thing a web page cannot do: on the page of a stamp, the two phones measure how far apart they are, by radio (Apple's Nearby Interaction and the ultra-wideband chip). When both phones sent a reading, the stamp page says "The two phones measured each other about 0.4 m apart."
 
-The distance never decides anything. A stamp made in a browser works the same as before. The app installs from Xcode only. More in [[file:ios/README.org][ios/README.org]].
+The distance never decides anything. A stamp made in a browser works the same as before. The app installs from Xcode only. On Sunday the app crashed on the first touch on iOS 27.2: it made its web view before it had a window. It now makes it when the screen first shows it, and a test that taps the app guards it. More in [[file:ios/README.org][ios/README.org]].
 
 * What a stamp says, and what it does not
 It says: two accounts were at the same hosted event, one scanned the other's code within 30 seconds, both saw the same four characters, and both confirmed.
@@ -97,7 +115,7 @@ One Cloudflare Worker in TypeScript, with a D1 database (SQLite). One runtime de
 | The note to forward | Drafted by a model through OpenRouter and checked by code. A fixed sentence replaces it when the model fails, when its answer was cut, or when the draft says less than that sentence |
 | The detector | Pure functions, no model. =make eval= fails the build under its bar |
 | The iPhone app | SwiftUI around a web view, Apple's frameworks only. It uses the web view's sign-in and puts no script into the pages |
-| Tests | 1,429 tests in Node against an in-memory SQLite, through the app's real entry point. 86 more for the rules of the iPhone app |
+| Tests | 1,442 tests in Node against an in-memory SQLite, through the app's real entry point. 86 more for the rules of the iPhone app, and 2 that tap the app in the simulator |
 
 #+begin_src sh
 npm ci
@@ -107,6 +125,17 @@ make dev     # the app on this computer, with a local database
 #+end_src
 
 =src/routes.ts= lists every address of the app. =CLAUDE.md= holds the rules of the repository.
+
+* For an AI agent reading this repository
+Start with these, in order; each is short and is the source of truth for its part.
+1. =CLAUDE.md=: the rules (the only claim is "met in person", how text reaches a page, what may be stored).
+2. =src/routes.ts=: every URL, with the function that answers it.
+3. =src/config.ts=: the numbers of the protocol (a code changes every 15 s and is refused after 30 s, a stamp lasts ten years, the rule of two). Do not change one to make a test pass.
+4. =migrations/=: the data shape, one file per change.
+5. =src/domain/= for what counts, =src/detector/= for the ranking, =src/routes/= for the pages.
+6. =test/=: every rule has a test; tests go through the real entry point with =makeApp()=.
+7. =ios/README.org=: the iPhone app and its checks.
+The plan and the log of every decision are in [[https://github.com/pdelfino/stan-hack-ai/issues/1][issue #1]]. =make ci= must pass before any change lands.
 
 * How the build was run
 The code was written by Claude Code agents, and the method is part of the entry. One lead agent wrote the plan in [[https://github.com/pdelfino/stan-hack-ai/issues/1][issue #1]] and the shared parts (the data shape, the list of addresses). Each part of the app was then built by a separate agent in its own copy of the repository. No part was merged before a second agent, which had not written it and could not edit it, tried to break it and answered pass or fail. The reviews found real faults, and each is in the log with its fix: a note filter that look-alike letters could pass, a door ticket that a script could use twice, pages that asked the database one question per row, a form reader that passed its tests and broke the next request in the real runtime, and one wrong instruction from the lead itself (a host's button that reached other hosts' rooms). One fault got past every review and every test: on the public link the note for a friend came out cut after a few words, because the model's thinking used up the room for its answer. Walking the live app in real browsers found it. A rehearsal with a full made-up room on the live app (one host, sixteen guests, 24 stamps) found two more: on a full screen the map was out of sight, and the sentence shown with a flag said something untrue about an honest guest. Last, each of the 37 conditions about removed people, finished stamps and expired stamps was dropped in turn in a throwaway copy, to see whether a test would notice: 33 did, and the 4 that did not got a test. Late on Saturday a whole meeting was walked once more on the public link in WebKit, the engine of Safari, at an iPhone's screen size, and the home page was opened on a real iPhone over a cable while the app's log was read: both passed. The camera scan on a real phone is checked by hand. The logo was picked by the owner from three drafts (=docs/brand/=). On Sunday the iPhone app and the three addresses it uses were built the same way. The review of those addresses failed once: a stamp that timed out could not be started again once a distance had been recorded. It passed after the fix.

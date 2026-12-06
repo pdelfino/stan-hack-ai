@@ -30,6 +30,35 @@ async function visits(app: TestApp, kind: string): Promise<number> {
   return row?.n ?? 0;
 }
 
+/** Undoes the escaping of the h template inside a quoted attribute value. */
+function unescapeAttr(text: string): string {
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/** The href of each of the three send links on a page, as the browser reads it. Each appears once. */
+function sendLinks(html: string): { sms: string; whatsapp: string; email: string } {
+  const one = (label: string): string => {
+    const found = [...html.matchAll(new RegExp(`href="([^"]*)"[^>]*>${label}</a>`, "g"))];
+    expect(found).toHaveLength(1);
+    return unescapeAttr(found[0]?.[1] ?? "");
+  };
+  return { sms: one("Text message"), whatsapp: one("WhatsApp"), email: one("Email") };
+}
+
+/** Checks the fixed prefix of an address, then decodes one of its parameters. */
+function paramOf(address: string, prefix: string, name: string): string {
+  expect(address.startsWith(prefix)).toBe(true);
+  const parts = address.slice(prefix.length).split("&");
+  const pair = parts.find((part) => part.startsWith(`${name}=`));
+  if (pair === undefined) throw new Error(`no ${name} in ${address}`);
+  return decodeURIComponent(pair.slice(name.length + 1));
+}
+
 /** Ana writes a link about Bo and returns it. */
 async function anaWrites(r: Awaited<ReturnType<typeof room>>, note = "We talked about sourdough starters for an hour.") {
   const res = await r.app.request("/referrals", { as: r.ana.cookie, form: { stamp: r.stamp.id, note } });
@@ -401,6 +430,75 @@ describe("GET /me/links", () => {
     const after = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
     expect(after).not.toContain(note);
     expect(after).not.toContain("Cleo Park");
+  });
+
+  it("offers three ways to send my note, each carrying exactly the stored note", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    const html = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    const to = sendLinks(html);
+    expect(paramOf(to.sms, "sms:?&", "body")).toBe(row.forward_note);
+    expect(paramOf(to.whatsapp, "https://wa.me/?", "text")).toBe(row.forward_note);
+    expect(paramOf(to.email, "mailto:?", "body")).toBe(row.forward_note);
+    for (const label of ["Text message", "WhatsApp", "Email"]) {
+      expect(html).toMatch(new RegExp(`<a class="btn btn-quiet" href="[^"]*" rel="noopener noreferrer">${label}</a>`));
+    }
+  });
+
+  it("keeps a hard sentence whole through the three addresses, and the page holds no raw <script>", async () => {
+    const r = await room();
+    const note = `Bo & me: #1 bread? 2+2 = 100% "yes" it's 🍞 <script>alert(1)</script>`;
+    const written = await anaWrites(r, note);
+    expect(written.note_raw).toBe(note);
+    // cleanNote folds a typed line break into a space, but a note from the model may carry one: put it in the stored row.
+    const forward = `${note}\nRead more: ${TEST_ORIGIN}/r/${written.slug}`;
+    await r.app.db.run("UPDATE referrals SET forward_note = ? WHERE id = ?", forward, written.id);
+    const row = { ...written, forward_note: forward };
+    const html = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    expect(html).not.toContain("<script>");
+    const to = sendLinks(html);
+    expect(paramOf(to.sms, "sms:?&", "body")).toBe(row.forward_note);
+    expect(paramOf(to.whatsapp, "https://wa.me/?", "text")).toBe(row.forward_note);
+    expect(paramOf(to.email, "mailto:?", "body")).toBe(row.forward_note);
+  });
+
+  it("puts both names and the claim in the email's subject", async () => {
+    const r = await room();
+    await anaWrites(r);
+    const html = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    const subject = paramOf(sendLinks(html).email, "mailto:?", "subject");
+    expect(subject).toContain("Ana Souza");
+    expect(subject).toContain("Bo Chen");
+    expect(subject.replace(" Bo Chen", "")).toBe(`Ana Souza ${CLAIM}`);
+  });
+
+  it("makes the link an anchor to the friend's page that still shows its full address", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    const html = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    expect(html).toContain(`<p class="copy"><a href="/r/${row.slug}">${TEST_ORIGIN}/r/${row.slug}</a></p>`);
+  });
+
+  it("shows no way to send a link whose stamp was voided", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    await r.app.db.run("UPDATE checkins SET removed_at = ? WHERE person_id = ?", r.app.clock.now, r.bo.person.id);
+    const html = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    expect(html).toContain(`${TEST_ORIGIN}/r/${row.slug}`);
+    expect(html).toContain("This meeting no longer counts.");
+    expect(html).not.toContain("sms:");
+    expect(html).not.toContain("wa.me");
+    expect(html).not.toContain("mailto:");
+    expect(html).not.toContain(">Text message<");
+  });
+
+  it("shows no way to send to a person with no links", async () => {
+    const r = await room();
+    const html = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    expect(html).toContain("No links yet.");
+    expect(html).not.toContain("sms:");
+    expect(html).not.toContain("wa.me");
+    expect(html).not.toContain("mailto:");
   });
 
   it("does not list, under From people you met, a link about me", async () => {

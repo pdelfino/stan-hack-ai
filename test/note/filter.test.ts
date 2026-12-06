@@ -92,6 +92,14 @@ describe("filterNote against hidden claims", () => {
     ["a Greek omicron in place of o", "Her cooking videos are οfficial."],
     ["a Cyrillic capital in a claim", "Her cooking videos are Аuthentic."],
     ["a word that mixes scripts with no claim", "Her cooking vidеos are fun."],
+    ["a dotless i", "Her cooking videos are verıfıed."],
+    ["a script g", "Her cooking videos are ɡuaranteed."],
+    ["a small capital I", "Her cooking videos are offɪcial."],
+    ["a braille blank inside the word", "Her cooking videos are veri⠀fied."],
+    ["a stem inside a hyphenated word", "Her cooking videos are re-verified."],
+    ["a stem after a prefix", "Her cooking videos are self-certified."],
+    ["a symbol outside the allowed set", "Her cooking videos are § fun."],
+    ["a dotless i in a word that is not a name", "Her cooking vıdeos are fun."],
   ])("drops a sentence with %s", (_label, sentence) => {
     expect(filterNote(`${sentence} ${plain}`, facts())).toBe(plain);
   });
@@ -104,6 +112,18 @@ describe("filterNote against hidden claims", () => {
     const f = facts({ subjectName: "José Zoë" });
     const s = "José and Zoë make cooking videos.";
     expect(filterNote(s, f)).toBe(s);
+  });
+
+  it("keeps a sentence whose only unusual letter is in the subject's own name", () => {
+    const f = facts({ subjectName: "Ayşe Yıldız" });
+    const s = "Yıldız makes cooking videos.";
+    expect(filterNote(s, f)).toBe(s);
+    expect(filterNote("Yıldız makes cıooking videos.", f)).toBe("");
+  });
+
+  it("keeps the allowed punctuation", () => {
+    const s = "Her cooking videos (and “the” recipes) are 100% fun – a/b & more; really: yes!";
+    expect(filterNote(s, facts())).toBe(s);
   });
 
   it("keeps a name written wholly in another script", () => {
@@ -140,5 +160,12 @@ describe("findForbiddenClaim", () => {
   it("reads past lookalikes and invisible characters", () => {
     expect(findForbiddenClaim("She is vеri​fied.")).toBe("verified");
     expect(findForbiddenClaim("She is Ηuman.")).toBe("human");
+    expect(findForbiddenClaim("She is verıfıed.")).toBe("verified");
+    expect(findForbiddenClaim("She is offɪcial.")).toBe("official");
+  });
+
+  it("finds a stem inside a longer word", () => {
+    expect(findForbiddenClaim("She is re-verified.")).toBe("reverified");
+    expect(findForbiddenClaim("Self-certified chef.")).toBe("selfcertified");
   });
 });

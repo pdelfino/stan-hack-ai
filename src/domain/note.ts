@@ -44,12 +44,16 @@ export const STOP_WORDS = new Set([
 ]);
 
 /**
- * Claims the product never makes. A sentence that matches is dropped, whatever else it says.
- * Stems, so "guaranteed", "trust", "officially" and "humans" are caught too.
+ * Claims the product never makes, as stems matched anywhere inside a word of the skeleton, so "guaranteed",
+ * "officially", "re-verified" and "self-certified" are caught too. A false positive costs one sentence.
  */
-const FORBIDDEN = /\b(?:verif\w*|certif\w*|guarant\w*|trust\w*|authentic\w*|legit\w*|official\w*|human\w*|real\s+(?:person|people|humans?))\b/i;
+const FORBIDDEN =
+  /[a-z0-9]*(?:verif|certif|guarant|trust|authentic|legit|official|human|real\s*(?:person|people|human))[a-z0-9]*/;
 
-/** Cyrillic and Greek letters that look like Latin ones, mapped to their Latin twin (lower case). */
+/**
+ * Letters that look like a Latin a to z, mapped to it (lower case): Cyrillic, Greek, and Latin letters that NFKD
+ * does not reduce (dotless i, script g, small capitals).
+ */
 const LOOKALIKES: Record<string, string> = {
   // Cyrillic, small
   "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y",
@@ -64,29 +68,71 @@ const LOOKALIKES: Record<string, string> = {
   // Greek, capital
   "Α": "a", "Β": "b", "Ε": "e", "Ζ": "z", "Η": "h", "Ι": "i", "Κ": "k",
   "Μ": "m", "Ν": "n", "Ο": "o", "Ρ": "p", "Τ": "t", "Υ": "y", "Χ": "x",
+  // Latin letters outside a to z that read as one of them
+  "ı": "i", "ȷ": "j", "ɑ": "a", "ɡ": "g", "ɩ": "i", "ɪ": "i", "ʟ": "l",
+  "ɴ": "n", "ʀ": "r", "ɢ": "g", "ʜ": "h", "ʏ": "y", "ʙ": "b",
+  "ᴀ": "a", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ᴊ": "j", "ᴋ": "k", "ᴍ": "m",
+  "ᴏ": "o", "ᴘ": "p", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ᴢ": "z",
+  "ꜰ": "f", "ꜱ": "s",
 };
+
+/** The punctuation a sentence may hold. Any other symbol drops the sentence. */
+const ALLOWED_PUNCTUATION = ".,;:!?\"'“”‘’()-–/&%";
 
 /** The text the filter works on and returns: compatibility forms folded (fullwidth to plain), invisible characters gone. */
 function normalizeDraft(text: string): string {
   return text.normalize("NFKC").replace(/\p{Cf}/gu, "");
 }
 
-/** What a text looks like to a reader: accents and marks off, invisible characters off, lookalike letters made Latin. */
+/**
+ * What a text reads as, in a to z: marks and format characters off, lookalike letters made Latin, lower case,
+ * then everything but a to z, 0 to 9 and white space deleted.
+ */
 function skeleton(text: string): string {
   return text
     .normalize("NFKD")
     .replace(/[\p{M}\p{Cf}]/gu, "")
-    .replace(/[Ͱ-ϿЀ-ԯ]/g, (c) => LOOKALIKES[c] ?? c)
-    .toLowerCase();
+    .replace(/\P{ASCII}/gu, (c) => LOOKALIKES[c] ?? c)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, " ");
 }
 
 /**
  * The claim the product never makes found in a text, as a person would read it ("verified"), or null.
- * Reads the skeleton, so invisible characters, accents and Cyrillic or Greek lookalikes do not hide a claim.
+ * Reads the skeleton, so invisible characters, accents, punctuation inside a word and lookalike letters
+ * do not hide a claim.
  */
 export function findForbiddenClaim(text: string): string | null {
   const match = skeleton(text).match(FORBIDDEN);
-  return match ? match[0].replace(/\s+/g, " ") : null;
+  return match ? match[0] : null;
+}
+
+/** True when the text holds a character that is not a letter, a mark, a digit, white space or allowed punctuation. */
+function hasStrayCharacter(text: string): boolean {
+  for (const c of text) {
+    if (/[\p{L}\p{M}\p{Nd}\s]/u.test(c) || ALLOWED_PUNCTUATION.includes(c)) continue;
+    return true;
+  }
+  return false;
+}
+
+/** A Latin letter that does not reduce to a to z (é and ç do; dotless i, script g and small capitals do not). */
+function isOddLatin(c: string): boolean {
+  return /\p{Script=Latin}/u.test(c) && /\p{L}/u.test(c) && !/^[a-zA-Z]+$/.test(c.normalize("NFKD").replace(/\p{M}/gu, ""));
+}
+
+/** True when a word holds an odd Latin letter, unless the word is exactly a word of a name, the event or the city. */
+function hasOddLatin(text: string, facts: NoteFacts): boolean {
+  const own = new Set(
+    normalizeDraft([facts.authorName, facts.subjectName, facts.eventTitle, facts.city].join(" ")).match(/[\p{L}\p{M}]+/gu) ??
+      [],
+  );
+  for (const word of text.match(/[\p{L}\p{M}]+/gu) ?? []) {
+    if (own.has(word)) continue;
+    if ([...word].some(isOddLatin)) return true;
+  }
+  return false;
 }
 
 /** True when one word mixes Latin letters with letters of another script ("vеrified" with a Cyrillic e). */
@@ -165,10 +211,19 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
  *   - At most 3 sentences and 400 characters in total; what goes beyond is dropped from the end.
  *   - Links in the draft are removed: the only link is the one the code appends.
  *
- * This is a seatbelt, not a wall. It reads past invisible characters, accents, fullwidth letters and Cyrillic or
- * Greek lookalikes, and drops a word that mixes scripts. It does not catch spaced-out letters ("v e r i f i e d")
- * or digit swaps ("ver1fied"). That is acceptable: the note is the supporter's own message to their own friends,
- * and the filter exists so the model adds no claim, not to stop a person who works hard to write one.
+ * This is a seatbelt, not a wall. After folding the draft (NFKC, invisible format characters removed) it drops a
+ * sentence on any of these rules:
+ *   1. An allow-list of characters: letters, marks, digits, white space and ALLOWED_PUNCTUATION. Every other
+ *      symbol (braille blanks, odd spaces, arrows, emoji left over) drops the sentence.
+ *   2. An allow-list of Latin letters: a Latin letter must reduce to a to z once accents are off. Dotless i, script g,
+ *      small capitals and the like drop the sentence, unless the word is exactly a word of a name, the event or the city.
+ *   3. A word that mixes Latin with another script (a Cyrillic e inside an English word).
+ *   Then the claim check reads a skeleton (marks off, Cyrillic, Greek and Latin lookalikes mapped to a to z, all else
+ *   deleted) and drops a sentence with a forbidden stem anywhere inside a word.
+ * Knowingly not caught: letters spaced out with ordinary spaces ("v e r i f i e d"), digit swaps ("ver1fied"),
+ * misspellings ("verfied"), and claims made with other words, since the list of stems is short. That is acceptable:
+ * the note is the supporter's own message to their own friends, and the filter exists so the model adds no claim,
+ * not to stop a person who works hard to write one (that person could type the claim in their own message anyway).
  */
 export function filterNote(draft: string, facts: NoteFacts): string {
   const cleaned = normalizeDraft(draft)
@@ -185,7 +240,8 @@ export function filterNote(draft: string, facts: NoteFacts): string {
   for (const raw of splitSentences(cleaned)) {
     const sentence = raw.replace(/\s+([.!?,;:])/g, "$1").trim();
     if (words(sentence).length === 0) continue;
-    if (findForbiddenClaim(sentence) || mixesScripts(sentence)) continue;
+    if (hasStrayCharacter(sentence) || hasOddLatin(sentence, facts) || mixesScripts(sentence)) continue;
+    if (findForbiddenClaim(sentence)) continue;
     const anchored = [...contentWords(sentence)].some((w) => anchors.has(w));
     if (anchored || onlyRestatesFacts(sentence, facts)) kept.push(sentence);
   }

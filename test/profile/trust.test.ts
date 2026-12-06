@@ -54,6 +54,19 @@ describe("confirmersOf and badgeState", () => {
     expect(await badgeState(app.db, ana, app.clock.now)).toMatchObject({ state: "pending", have: 1 });
   });
 
+  it("atDoor stays true for the host after a newer stamp with that host, and is false for a guest", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    const door = await confirmersOf(app.db, ana.id, app.clock.now);
+    expect(door.map((c) => [c.id, c.how, c.atDoor])).toEqual([[host.id, "door", true]]);
+    app.clock.now += 60;
+    await app.addStamp(event.id, host.id, ana.id);
+    await app.addStamp(event.id, ana.id, bruno.id);
+    const after = await confirmersOf(app.db, ana.id, app.clock.now);
+    expect(after).toHaveLength(2);
+    expect(after.find((c) => c.id === host.id)).toMatchObject({ how: "stamp", atDoor: true });
+    expect(after.find((c) => c.id === bruno.id)).toMatchObject({ how: "stamp", atDoor: false });
+  });
+
   it("two stamps with the same person at two events count once", async () => {
     const app = await makeApp();
     const ana = (await app.addPerson({ name: "Ana" })).person;

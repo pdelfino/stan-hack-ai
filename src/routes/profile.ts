@@ -115,7 +115,8 @@ export const profilePage: Handler = async (_req, ctx, params) => {
   }
 
   // A host at the door is said once, never by name: a stranger does not see who met whom. The door is not a step.
-  if (steps !== 0 && confirmers.some((confirmer) => confirmer.how === "door")) {
+  // atDoor, not how: a later stamp with the same host keeps the door true.
+  if (steps !== 0 && confirmers.some((confirmer) => confirmer.atDoor)) {
     parts.push(h`<p>A host checked ${person.name} in at the door.</p>`);
   }
   const stepsText = stepsLine(steps);

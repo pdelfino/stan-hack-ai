@@ -63,6 +63,7 @@ export const about: Handler = (_req, ctx) => {
 <p>A flag on an account, when a host puts it under review after the detector marked it.</p>
 <p>From the iPhone app: the random token a phone sends so the other phone can find it by radio, and how far apart the two phones measured each other.</p>
 <p>No photo, no audio, no location, no contact list. The key in your browser is kept only as a hash.</p>
+<p>Our host, Cloudflare, keeps logs of requests for a short time, as any web host does.</p>
 </section>
 <section class="stack"><h2>Why the name</h2>
 <p>${APP_NAME} would not believe until he saw for himself. Online, that is a good habit again.</p>

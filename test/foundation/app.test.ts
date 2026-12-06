@@ -85,7 +85,7 @@ describe("GET /about", () => {
     expect(html).toContain(`${APP_NAME} would not believe until he saw for himself.`);
   });
 
-  it("says what we keep in six paragraphs, in order, between the headings What we keep and Why the name", async () => {
+  it("says what we keep in seven paragraphs, in order, between the headings What we keep and Why the name", async () => {
     const app = await makeApp();
     const html = await (await app.request("/about")).text();
     const keep = html.slice(html.indexOf("<h2>What we keep</h2>"), html.indexOf("<h2>Why the name</h2>"));
@@ -96,7 +96,9 @@ describe("GET /about", () => {
       "A flag on an account, when a host puts it under review after the detector marked it.",
       "From the iPhone app: the random token a phone sends so the other phone can find it by radio, and how far apart the two phones measured each other.",
       "No photo, no audio, no location, no contact list. The key in your browser is kept only as a hash.",
+      "Our host, Cloudflare, keeps logs of requests for a short time, as any web host does.",
     ];
+    expect(keep.match(/<p[\s>]/gi)).toHaveLength(7);
     expect(keep.match(/<p>[^<]*<\/p>/g)).toEqual(paragraphs.map((p) => `<p>${p}</p>`));
   });
 

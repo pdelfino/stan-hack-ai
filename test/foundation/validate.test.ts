@@ -24,6 +24,37 @@ describe("cleanName", () => {
     expect(cleanName("⁦Ana⁩")).toBe("Ana");
   });
 
+  // Each of these draws nothing, so a name made of them looks blank on the host's list and on a page.
+  const BLANK = [
+    ["U+3164, the Hangul filler", "ㅤ"],
+    ["U+115F, the Hangul choseong filler", "ᅟ"],
+    ["U+1160, the Hangul jungseong filler", "ᅠ"],
+    ["U+2800, the blank Braille pattern", "⠀"],
+    ["U+200D, the zero width joiner", "‍"],
+    ["U+00AD, the soft hyphen", "­"],
+    ["U+180E, the Mongolian vowel separator", "᠎"],
+    ["U+FFA0, the halfwidth Hangul filler", "ﾠ"],
+    ["U+E0000, the first tag character", "\u{E0000}"],
+    ["U+E0041, a tag letter", "\u{E0041}"],
+    ["U+E007F, the last tag character", "\u{E007F}"],
+  ] as const;
+
+  it.each(BLANK)("refuses a name made only of %s", (_label, blank) => {
+    expect(cleanName(blank)).toBeNull();
+    expect(cleanName(blank.repeat(3))).toBeNull();
+    expect(cleanName(` ${blank} ${blank} `)).toBeNull();
+  });
+
+  it.each(BLANK)("removes %s from a name", (_label, blank) => {
+    expect(cleanName(`Ana${blank}`)).toBe("Ana");
+    expect(cleanName(`${blank}Ana`)).toBe("Ana");
+    expect(cleanName(`Ana ${blank} Souza`)).toBe("Ana Souza");
+  });
+
+  it("refuses a name made of all of them together", () => {
+    expect(cleanName(BLANK.map(([, blank]) => blank).join(""))).toBeNull();
+  });
+
   it("keeps accents and emoji", () => {
     expect(cleanName("João Délfino 🙂")).toBe("João Délfino 🙂");
   });

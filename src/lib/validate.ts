@@ -1,8 +1,13 @@
 // Everything a person types passes through one of these before it is stored.
 import { ALLOWED_LINK_HOSTS, LINK_MAX, NAME_MAX, NOTE_MAX, TITLE_MAX } from "../config";
 
-/** Characters that hide or reorder text: direction marks and overrides, the zero width space, the word joiner. */
-const INVISIBLE = /[؜​‎‏‪-‮⁠⁦-⁩﻿]/g;
+/**
+ * Characters that hide or reorder text, or draw nothing: direction marks and overrides, the zero width space and
+ * joiner, the word joiner, the byte order mark, the soft hyphen, the Mongolian vowel separator, the Hangul fillers,
+ * the blank Braille pattern and the tag characters. A name made only of these would look blank.
+ */
+const INVISIBLE =
+  /[­؜ᅟᅠ᠎​‎‏‪-‮⁠⁦-⁩⠀ㅤ﻿ﾠ\u{E0000}-\u{E007F}]|‍/gu;
 
 /** One line of text: every run of spaces, tabs and line breaks becomes one space. Null when empty or longer than max. */
 function cleanText(input: string | undefined, max: number): string | null {

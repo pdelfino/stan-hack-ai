@@ -283,6 +283,23 @@ describe("GET /r/:slug/go: the offer", () => {
     expect(await visits(r.app, "click_offer")).toBe(0);
   });
 
+  it("writes no click when the subject follows the button", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    const res = await r.app.request(`/r/${row.slug}/go`, { as: r.bo.cookie });
+    expect(res.headers.get("location")).toBe(STORE);
+    expect(await visits(r.app, "click_offer")).toBe(0);
+  });
+
+  it("writes no visit for a HEAD request to the page or to the offer", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    expect((await r.app.request(`/r/${row.slug}`, { method: "HEAD" })).status).toBe(200);
+    expect((await r.app.request(`/r/${row.slug}/go`, { method: "HEAD" })).status).toBe(302);
+    expect(await visits(r.app, "open")).toBe(0);
+    expect(await visits(r.app, "click_offer")).toBe(0);
+  });
+
   it("never sends a friend to the stored link once the stamp no longer counts", async () => {
     const r = await room();
     const row = await anaWrites(r);
@@ -364,6 +381,26 @@ describe("GET /me/links", () => {
     expect(from).toContain("Cleo runs the best pottery class in town.");
     expect(html).not.toContain(`/r/${byDev?.slug}`);
     expect(html).not.toContain("Dev Stranger");
+  });
+
+  it("leaves out of From people you met a person whose stamp with me no longer counts", async () => {
+    const r = await room();
+    const cleo = await r.app.addPerson({ name: "Cleo Park" });
+    const other = await r.app.addEvent(r.host.person.id, { title: "Clay Night" });
+    await r.app.addCheckin(other.id, r.bo.person.id);
+    await r.app.addCheckin(other.id, cleo.person.id);
+    const boCleo = await r.app.addStamp(other.id, r.bo.person.id, cleo.person.id);
+    const note = "Cleo runs the best pottery class in town.";
+    expect((await r.app.request("/referrals", { as: r.bo.cookie, form: { stamp: boCleo.id, note } })).status).toBe(303);
+
+    const before = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    expect(before.slice(before.indexOf("From people you met"))).toContain(note);
+
+    // The host removes Ana at Bread Night: her stamp with Bo no longer counts. Bo's link about Cleo still does.
+    await r.app.db.run("UPDATE checkins SET removed_at = ? WHERE event_id = ? AND person_id = ?", r.app.clock.now, r.event.id, r.ana.person.id);
+    const after = await (await r.app.request("/me/links", { as: r.ana.cookie })).text();
+    expect(after).not.toContain(note);
+    expect(after).not.toContain("Cleo Park");
   });
 
   it("does not list, under From people you met, a link about me", async () => {

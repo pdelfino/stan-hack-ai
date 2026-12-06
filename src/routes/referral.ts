@@ -4,17 +4,16 @@
 import { CLAIM } from "../brand";
 import { NOTE_MAX } from "../config";
 import { writeNote } from "../domain/note";
-import { getCountingStamp, getEvent, getPerson, listCountingStamps } from "../domain/read";
+import { getEvent, getPerson } from "../domain/read";
 import {
   canWriteReferral,
-  getReferralBySlug,
+  getReferralView,
+  listMeetingsWithoutLink,
   listReferralsAbout,
   listReferralsBy,
   listReferralsFromPeopleMet,
   productClaimIn,
   recordVisit,
-  visitCounts,
-  type VisitCounts,
 } from "../domain/referrals";
 import { isUniqueViolation } from "../lib/db";
 import { errorPage, readForm, redirect, respondHtml } from "../lib/http";
@@ -26,25 +25,12 @@ import type { Ctx, Handler, Person, Referral } from "../types";
 
 const TITLE = "My links";
 
-/** Looks people up once per page. */
-function personCache(ctx: Ctx): (id: string) => Promise<Person | null> {
-  const seen = new Map<string, Promise<Person | null>>();
-  return (id) => {
-    let found = seen.get(id);
-    if (!found) {
-      found = getPerson(ctx.db, id);
-      seen.set(id, found);
-    }
-    return found;
-  };
-}
-
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
 /** "opened 3 times, 1 click": counts of visits, never of people. */
-function brought(counts: VisitCounts): string {
+function brought(counts: { opens: number; clicks: number }): string {
   return `opened ${plural(counts.opens, "time", "times")}, ${plural(counts.clicks, "click", "clicks")}`;
 }
 
@@ -65,11 +51,11 @@ interface FormState {
 }
 
 /** The form part of /me/links: the form, or one sentence that says why there is none. */
-async function formPart(ctx: Ctx, me: Person, state: FormState, people: (id: string) => Promise<Person | null>) {
+async function formPart(ctx: Ctx, me: Person, state: FormState): Promise<SafeHtml | null> {
   if (state.stampId === null) return null;
   const check = await canWriteReferral(ctx.db, me.id, state.stampId, ctx.now());
   if (!check.ok) return h`<p class="notice">${check.reason}</p>`;
-  const subject = await people(check.subjectId);
+  const subject = await getPerson(ctx.db, check.subjectId);
   const name = subject?.name ?? "them";
   return h`<section class="card stack"><h2>Tell a friend about ${name}</h2>${
     state.error ? h`<p class="error">${state.error}</p>` : null
@@ -86,50 +72,44 @@ async function formPart(ctx: Ctx, me: Person, state: FormState, people: (id: str
   )}</section>`;
 }
 
+/**
+ * Every part of the page is one query, so the page runs the same number of queries for 3 links or 300:
+ * the session, the form (four at most), and the four lists.
+ */
 async function renderMyLinks(ctx: Ctx, me: Person, state: FormState, status = 200): Promise<Response> {
-  const people = personCache(ctx);
   const now = ctx.now();
-  const form = await formPart(ctx, me, state, people);
-
-  const mine = await listReferralsBy(ctx.db, me.id);
-  const written = new Set(mine.map((r) => r.stamp_id));
+  const form = await formPart(ctx, me, state);
+  const [meetings, mine, about, fromMet] = await Promise.all([
+    listMeetingsWithoutLink(ctx.db, me.id, now),
+    listReferralsBy(ctx.db, me.id, now),
+    listReferralsAbout(ctx.db, me.id, now),
+    listReferralsFromPeopleMet(ctx.db, me.id, now),
+  ]);
 
   // Meetings that count and have no link from me yet: a way to start one.
-  const open: SafeHtml[] = [];
-  for (const stamp of await listCountingStamps(ctx.db, me.id, now)) {
-    if (written.has(stamp.id) || stamp.id === state.stampId) continue;
-    const other = await people(stamp.a_id === me.id ? stamp.b_id : stamp.a_id);
-    if (!other) continue;
-    open.push(
-      h`<li class="row"><span>${other.name}</span>${linkButton(`/me/links?stamp=${encodeURIComponent(stamp.id)}`, "Tell a friend", "quiet")}</li>`,
+  const open = meetings
+    .filter((meeting) => meeting.stamp_id !== state.stampId)
+    .map(
+      (meeting) =>
+        h`<li class="row"><span>${meeting.other_name}</span>${linkButton(`/me/links?stamp=${encodeURIComponent(meeting.stamp_id)}`, "Tell a friend", "quiet")}</li>`,
     );
-  }
 
-  const myItems: SafeHtml[] = [];
-  for (const referral of mine) {
-    const subject = await people(referral.subject_id);
-    myItems.push(h`<li class="stack tight"><h3>${subject?.name ?? ""}</h3><p>“${referral.note_raw}”</p>
+  const myItems = mine.map(
+    (referral) => h`<li class="stack tight"><h3>${referral.subject_name}</h3><p>“${referral.note_raw}”</p>
 <p class="small muted">The note to forward</p><p class="copy">${referral.forward_note}</p>
 <p class="small muted">The link</p><p class="copy">${linkAddress(ctx, referral)}</p>
-<p class="small muted">${brought(await visitCounts(ctx.db, referral.id))}</p></li>`);
-  }
+<p class="small muted">${brought(referral)}</p></li>`,
+  );
 
-  const aboutItems: SafeHtml[] = [];
-  for (const referral of await listReferralsAbout(ctx.db, me.id)) {
-    const author = await people(referral.author_id);
-    if (!author) continue;
-    aboutItems.push(h`<li class="stack tight"><p><a href="/p/${author.slug}">${author.name}</a> wrote: “${referral.note_raw}”</p>
-<p class="small muted"><a href="/r/${referral.slug}">Their link</a>, ${brought(await visitCounts(ctx.db, referral.id))}</p></li>`);
-  }
+  const aboutItems = about.map(
+    (referral) => h`<li class="stack tight"><p><a href="/p/${referral.author_slug}">${referral.author_name}</a> wrote: “${referral.note_raw}”</p>
+<p class="small muted"><a href="/r/${referral.slug}">Their link</a>, ${brought(referral)}</p></li>`,
+  );
 
-  const fromItems: SafeHtml[] = [];
-  for (const referral of await listReferralsFromPeopleMet(ctx.db, me.id, now)) {
-    const author = await people(referral.author_id);
-    const subject = await people(referral.subject_id);
-    if (!author || !subject) continue;
-    fromItems.push(h`<li class="stack tight"><p>${author.name}, whom you met, wrote about ${subject.name}:</p>
-<p>“${referral.note_raw}”</p><p><a href="/r/${referral.slug}">Read ${author.name}'s link about ${subject.name}</a></p></li>`);
-  }
+  const fromItems = fromMet.map(
+    (referral) => h`<li class="stack tight"><p>${referral.author_name}, whom you met, wrote about ${referral.subject_name}:</p>
+<p>“${referral.note_raw}”</p><p><a href="/r/${referral.slug}">Read ${referral.author_name}'s link about ${referral.subject_name}</a></p></li>`,
+  );
 
   const body = h`<div class="stack loose"><h1>${TITLE}</h1>${form}${
     open.length > 0
@@ -249,36 +229,24 @@ export const createReferral: Handler = async (req, ctx) => {
  * except when the viewer is the author or the subject.
  */
 export const referralPage: Handler = async (req, ctx, params) => {
-  const referral = await getReferralBySlug(ctx.db, params.slug ?? "");
-  if (!referral) return errorPage(404, "This link does not exist.");
   const now = ctx.now();
-  const [author, subject, stampRow] = await Promise.all([
-    getPerson(ctx.db, referral.author_id),
-    getPerson(ctx.db, referral.subject_id),
-    ctx.db.first<{ event_id: string; completed_at: number | null; created_at: number }>(
-      "SELECT event_id, completed_at, created_at FROM stamps WHERE id = ?",
-      referral.stamp_id,
-    ),
-  ]);
-  if (!author || !subject || !stampRow) return errorPage(404, "This link does not exist.");
-  const event = await getEvent(ctx.db, stampRow.event_id);
-  if (!event) return errorPage(404, "This link does not exist.");
-  const counts = (await getCountingStamp(ctx.db, referral.stamp_id, now)) !== null;
+  const referral = await getReferralView(ctx.db, params.slug ?? "", now);
+  if (!referral) return errorPage(404, "This link does not exist.");
 
   if (req.method === "GET") await recordVisit(ctx.db, referral, "open", ctx.me?.id ?? null, newId(), now);
 
-  const site = siteOf(subject.public_url);
-  const offer = counts
-    ? linkButton(
-        `/r/${referral.slug}/go`,
-        site ? `See ${subject.name} on ${site}` : `See ${subject.name}'s page`,
-      )
-    : h`<p class="notice">This meeting no longer counts.</p>`;
+  const author = referral.author_name;
+  const subject = referral.subject_name;
+  const site = siteOf(referral.subject_public_url);
+  const offer =
+    referral.counts === 1
+      ? linkButton(`/r/${referral.slug}/go`, site ? `See ${subject} on ${site}` : `See ${subject}'s page`)
+      : h`<p class="notice">This meeting no longer counts.</p>`;
 
-  const title = `${author.name} and ${subject.name}`;
-  const body = h`<div class="stack"><h1>${author.name} and ${subject.name} ${CLAIM}.</h1>
-<p>${event.title}, ${event.city}, ${formatDate(stampRow.completed_at ?? stampRow.created_at)}.</p>
-<p class="muted">${author.name} wrote:</p><p class="big">“${referral.note_raw}”</p>${offer}</div>`;
+  const title = `${author} and ${subject}`;
+  const body = h`<div class="stack"><h1>${author} and ${subject} ${CLAIM}.</h1>
+<p>${referral.event_title}, ${referral.event_city}, ${formatDate(referral.met_at)}.</p>
+<p class="muted">${author} wrote:</p><p class="big">“${referral.note_raw}”</p>${offer}</div>`;
   return respondHtml(layout({ title, body, me: ctx.me }));
 };
 
@@ -289,14 +257,12 @@ export const referralPage: Handler = async (req, ctx, params) => {
  * the query string says. When the stamp no longer counts there is no offer: it goes to /p/<slug> and records nothing.
  */
 export const offerClick: Handler = async (req, ctx, params) => {
-  const referral = await getReferralBySlug(ctx.db, params.slug ?? "");
-  if (!referral) return errorPage(404, "This link does not exist.");
-  const subject = await getPerson(ctx.db, referral.subject_id);
-  if (!subject) return errorPage(404, "This link does not exist.");
   const now = ctx.now();
-  const counts = (await getCountingStamp(ctx.db, referral.stamp_id, now)) !== null;
-  const stored = cleanLink(subject.public_url ?? undefined);
-  const location = counts && stored ? stored : `/p/${encodeURIComponent(subject.slug)}`;
+  const referral = await getReferralView(ctx.db, params.slug ?? "", now);
+  if (!referral) return errorPage(404, "This link does not exist.");
+  const counts = referral.counts === 1;
+  const stored = cleanLink(referral.subject_public_url ?? undefined);
+  const location = counts && stored ? stored : `/p/${encodeURIComponent(referral.subject_slug)}`;
   if (counts && req.method === "GET") await recordVisit(ctx.db, referral, "click_offer", ctx.me?.id ?? null, newId(), now);
   return new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
 };

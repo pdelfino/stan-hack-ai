@@ -33,6 +33,8 @@ export const OLD_TICKET_LINE = "This page is too old. Show the code again.";
 export const SAME_ACCOUNT_LINE = "This device already uses this account.";
 export const OWN_ACCOUNT_LINE = "Do this only if this account is your own.";
 export const USE_BUTTON = "Use this account";
+/** The button on a device that already holds another account. It is drawn as a danger button: the device loses that account. */
+export const SWITCH_BUTTON = "Switch to this account";
 
 /** The question the other device is asked. */
 export function useAccountLine(name: string): string {
@@ -124,11 +126,15 @@ export const linkLanding: Handler = async (_req, ctx, params) => {
   }
 
   const ticket = await signCode(ctx.env.CODE_SECRET, { kind: "link_ticket", eventId: "", personId: person.id, iat: now });
+  // Someone may show this code in place of a stamp code, to a person in a hurry. So the page names the account,
+  // says what this device loses, and the button that takes an account away is not the usual one.
+  const button =
+    me === null ? postButton("/link", USE_BUTTON, { ticket }) : postButton("/link", SWITCH_BUTTON, { ticket }, "danger");
   const body = h`<div class="stack loose">
 <h1>${useAccountLine(person.name)}</h1>
 <p>${OWN_ACCOUNT_LINE}</p>
 ${me !== null ? h`<p class="notice">${stopUsingLine(me.name)}</p>` : null}
-${postButton("/link", USE_BUTTON, { ticket })}
+${button}
 </div>`;
   return respondHtml(layout({ title: DEVICE_TITLE, body, me }));
 };

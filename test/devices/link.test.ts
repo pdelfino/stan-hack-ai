@@ -9,6 +9,7 @@ import {
   OWN_ACCOUNT_LINE,
   REMOVED_LINE,
   SAME_ACCOUNT_LINE,
+  SWITCH_BUTTON,
   stopUsingLine,
   USE_BUTTON,
   useAccountLine,
@@ -41,7 +42,7 @@ describe("GET /link/:code with a good code", () => {
     expect(html).toContain(`<h1>${esc(useAccountLine("Ana Souza"))}</h1>`);
     expect(html).toContain(esc(OWN_ACCOUNT_LINE));
     expect(html).toContain('<form method="post" action="/link">');
-    expect(html).toContain(`>${esc(USE_BUTTON)}</button>`);
+    expect(html).toContain(`<button class="btn" type="submit">${esc(USE_BUTTON)}</button>`);
     expect(html.match(/<form/g)).toHaveLength(1);
     expect(html.match(/<button/g)).toHaveLength(1);
     expect(html.match(/<input/g)).toHaveLength(1);
@@ -133,6 +134,10 @@ describe("GET /link/:code on a device that has an account", () => {
     expect(html).toContain(esc(useAccountLine("Ana Souza")));
     expect(html).toContain(`<p class="notice">${esc(stopUsingLine("Bob Lima"))}</p>`);
     expect(html.indexOf(esc(stopUsingLine("Bob Lima")))).toBeLessThan(html.indexOf("<form"));
+    // The one button takes an account away from this device: it is the danger button, with words of its own.
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).toContain(`<button class="btn btn-danger" type="submit">${esc(SWITCH_BUTTON)}</button>`);
+    expect(html).not.toContain(`>${esc(USE_BUTTON)}<`);
     const ticket = await verifyCode(TEST_SECRET, ticketFrom(html), {
       kind: "link_ticket",
       now: app.clock.now,

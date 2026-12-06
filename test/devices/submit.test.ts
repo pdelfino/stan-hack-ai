@@ -360,6 +360,23 @@ describe("a removed person cannot be linked", () => {
     expect(await spentOf(app)).toEqual([]);
   });
 
+  it("is refused from every device, the person's own devices included", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana" });
+    const bob = await app.addPerson({ name: "Bob" });
+    const phone = cookieFrom(await app.request("/link", { form: { ticket: await ticketFor(app, ana.cookie) } })) as string;
+    app.clock.now += 1;
+    const ticket = await ticketFor(app, ana.cookie);
+    await app.db.run("UPDATE people SET removed_at = ? WHERE id = ?", app.clock.now, ana.person.id);
+    const before = await everyRow(app);
+
+    for (const opts of [{}, { as: bob.cookie }, { as: ana.cookie }, { as: phone }]) {
+      await expectRefused(await app.request("/link", { ...opts, form: { ticket } }), 403, REMOVED_LINE);
+    }
+    expect(await everyRow(app)).toEqual(before);
+    expect(await keysOf(app)).toHaveLength(1);
+  });
+
   it("removed in the instant between the check and the write: still no key", async () => {
     const app = await makeApp();
     const ana = await app.addPerson({ name: "Ana" });

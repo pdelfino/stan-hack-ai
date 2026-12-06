@@ -58,8 +58,9 @@ strong { font-weight: 600; }
   padding-left: clamp(1.5rem, 4vw, 4rem);
   padding-right: clamp(1.5rem, 4vw, 4rem);
 }
-.top-in { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding-top: 1rem; padding-bottom: 1rem; }
-.brand { font-family: var(--serif); font-size: 1.375rem; font-weight: 700; text-decoration: none; }
+.top-in { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1rem; padding-bottom: 1rem; }
+.brand { display: inline-flex; align-items: center; gap: 0.5rem; font-family: var(--serif); font-size: 1.375rem; font-weight: 700; text-decoration: none; }
+.brand-mark { width: 1.625rem; height: 1.625rem; flex: none; }
 .nav { display: flex; gap: 1.25rem; font-size: 0.9375rem; }
 .nav a { padding: 0.25rem 0; color: var(--muted); text-decoration: none; }
 .nav a:hover { color: var(--ink); text-decoration: underline; }

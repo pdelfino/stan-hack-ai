@@ -57,9 +57,12 @@ export const about: Handler = (_req, ctx) => {
 <p>A distance next to a stamp is what the two phones reported. A changed app could report a false one. A stamp never depends on it.</p>
 </section>
 <section class="stack"><h2>What we keep</h2>
-<p>A name, an optional link, and who confirmed whom at which event.</p>
-<p>When both people use the iPhone app: how far apart the two phones measured each other, and the random token the phones swap to find each other by radio.</p>
-<p>No photo, no audio, no location, no contact list.</p>
+<p>A name, up to two links you give us, and who confirmed whom at which event, with the times. For a host, the events they open: a title and a city.</p>
+<p>The sentence you write about a meeting, if you write one, and the note made from it. To draft that note, the sentence goes to a model at another company, with the two names, the event, the city and the date.</p>
+<p>How many times a friend link was opened and its button pressed. Not by whom.</p>
+<p>A flag, when the detector marks an account for a host to look at.</p>
+<p>From the iPhone app: the random token a phone sends so the other phone can find it by radio, and how far apart the two phones measured each other.</p>
+<p>No photo, no audio, no location, no contact list. The key in your browser is kept only as a hash.</p>
 </section>
 <section class="stack"><h2>Why the name</h2>
 <p>${APP_NAME} would not believe until he saw for himself. Online, that is a good habit again.</p>

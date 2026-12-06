@@ -85,14 +85,19 @@ describe("GET /about", () => {
     expect(html).toContain(`${APP_NAME} would not believe until he saw for himself.`);
   });
 
-  it("says what we keep: the distance and the token, only from the iPhone app", async () => {
+  it("says what we keep in six paragraphs, in order, between the headings What we keep and Why the name", async () => {
     const app = await makeApp();
     const html = await (await app.request("/about")).text();
     const keep = html.slice(html.indexOf("<h2>What we keep</h2>"), html.indexOf("<h2>Why the name</h2>"));
-    expect(keep).toContain("<p>A name, an optional link, and who confirmed whom at which event.</p>");
-    expect(keep).toContain("When both people use the iPhone app: how far apart the two phones measured each other");
-    expect(keep).toContain("the random token the phones swap to find each other by radio.");
-    expect(keep).toContain("<p>No photo, no audio, no location, no contact list.</p>");
+    const paragraphs = [
+      "A name, up to two links you give us, and who confirmed whom at which event, with the times. For a host, the events they open: a title and a city.",
+      "The sentence you write about a meeting, if you write one, and the note made from it. To draft that note, the sentence goes to a model at another company, with the two names, the event, the city and the date.",
+      "How many times a friend link was opened and its button pressed. Not by whom.",
+      "A flag, when the detector marks an account for a host to look at.",
+      "From the iPhone app: the random token a phone sends so the other phone can find it by radio, and how far apart the two phones measured each other.",
+      "No photo, no audio, no location, no contact list. The key in your browser is kept only as a hash.",
+    ];
+    expect(keep.match(/<p>[^<]*<\/p>/g)).toEqual(paragraphs.map((p) => `<p>${p}</p>`));
   });
 
   it("says a distance can be false and an account lives in its linked browsers", async () => {

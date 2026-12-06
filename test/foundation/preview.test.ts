@@ -107,6 +107,24 @@ describe("the preview of a link, in layout", () => {
     }
   });
 
+  it("drops the slashes at the end of the site's address: the picture is at /og.png, never at //og.png", () => {
+    const plain = layout({ title: "Check in", body: h``, origin: TEST_ORIGIN }).value;
+    expect(previewOf(plain)["og:image"]).toBe(`${TEST_ORIGIN}/og.png`);
+    for (const origin of [`${TEST_ORIGIN}/`, `${TEST_ORIGIN}//`, `${TEST_ORIGIN}////`]) {
+      const html = layout({ title: "Check in", body: h``, origin }).value;
+      expect(previewOf(html)["og:image"], origin).toBe(`${TEST_ORIGIN}/og.png`);
+      expect(html, origin).not.toContain("//og.png");
+      // The same page as for the address without a slash at its end.
+      expect(html, origin).toBe(plain);
+    }
+    // Slashes inside an address are not at its end, and stay.
+    expect(previewOf(layout({ title: "x", body: h``, origin: "http://localhost:8787/" }).value)["og:image"]).toBe("http://localhost:8787/og.png");
+    // What is left of "https://" without its slashes is no address: no preview, not a picture at "https:/og.png".
+    for (const origin of ["https://", "http://", "https:///", "HTTPS:////"]) {
+      expectNoPreview(layout({ title: "Check in", body: h``, origin }).value, JSON.stringify(origin));
+    }
+  });
+
   it("changes nothing else in the page", () => {
     const withIt = layout({ title: "Check in", body: h`<p>body</p>`, me: ANA, origin: TEST_ORIGIN }).value;
     const without = layout({ title: "Check in", body: h`<p>body</p>`, me: ANA }).value;

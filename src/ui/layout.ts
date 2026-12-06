@@ -68,7 +68,7 @@ export interface PageOptions {
   /** The signed-in person: adds the navigation (Me: /me, My links: /me/links). */
   me?: Person | null;
   /**
-   * The site's public address, ctx.origin: "https://thomas.example.dev", with no slash at its end.
+   * The site's public address, ctx.origin: "https://thomas.example.dev". A slash at its end is dropped.
    * Only for a page a stranger opens from a shared link. It adds what a messaging app reads to show the link:
    * the name of the app, the text of the tab, one sentence and the picture, by its whole address.
    * Left out, or not an http(s) address: the page has none of it.
@@ -130,15 +130,18 @@ function buttonClass(kind: ButtonKind | undefined): string {
  * What a messaging app reads to show a link someone sent: the name of the app, the text of the tab, one sentence
  * and the picture. The picture is named by its whole address, because the app that shows the link has no page
  * to read "/og.png" against. So there is nothing here unless origin is an http(s) address.
+ * The slashes at the end of origin are dropped first: "https://thomas.example.dev/" is the same site, and its
+ * picture is at "/og.png", not at "//og.png".
  * tabTitle is the text of <title>: the preview of a link never says more than the tab of its page does.
  */
 function linkPreview(tabTitle: string, origin: string | undefined): SafeHtml | null {
-  if (origin === undefined || !/^https?:\/\//i.test(origin)) return null;
+  const site = origin?.replace(/\/+$/, "");
+  if (site === undefined || !/^https?:\/\//i.test(site)) return null;
   return h`<meta property="og:site_name" content="${APP_NAME}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="${tabTitle}">
 <meta property="og:description" content="${ONE_CLAIM}">
-<meta property="og:image" content="${origin}${OG_PICTURE_PATH}">
+<meta property="og:image" content="${site}${OG_PICTURE_PATH}">
 <meta property="og:image:width" content="${OG_PICTURE_WIDTH}">
 <meta property="og:image:height" content="${OG_PICTURE_HEIGHT}">
 <meta name="twitter:card" content="summary_large_image">

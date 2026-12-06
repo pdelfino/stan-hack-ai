@@ -8,6 +8,7 @@
 // - redirects followed by hand, at most LINK_CHECK_MAX_REDIRECTS, each checked like the first address
 //   before any request is made to it.
 // The answer is one boolean. Nothing the other site sent leaves this file.
+import { APP_NAME } from "../brand";
 import { ALLOWED_LINK_HOSTS } from "../config";
 import type { Db } from "../types";
 
@@ -141,6 +142,9 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
  * True when the page at pageUrl, read as a visitor who is not signed in, holds a link to <origin>/p/<slug>.
  * False for everything else: an address the check may not request, a redirect to one, too many redirects,
  * an answer that is not 200 HTML, a refusal, an error, the deadline. It never throws.
+ * The first request goes to pageUrl without its query and fragment, as cleanLink stores it: a site that writes the
+ * query back into its page would otherwise show our address on a page the person does not control. A link stored
+ * before cleanLink dropped the query is checked the same way. A redirect's own address is followed as the site gave it.
  */
 export async function findLinkBack(fetchFn: FetchLike, pageUrl: string, origin: string, slug: string): Promise<boolean> {
   const controller = new AbortController();
@@ -148,9 +152,13 @@ export async function findLinkBack(fetchFn: FetchLike, pageUrl: string, origin: 
   const signal = controller.signal;
   try {
     let url = fetchableUrl(pageUrl);
+    if (url !== null) {
+      url.search = "";
+      url.hash = "";
+    }
     for (let redirects = 0; url !== null; redirects++) {
       // A fresh header list: no cookie, no Origin, no Referer, nothing of the person's own request.
-      const headers = new Headers({ accept: "text/html", "user-agent": "Thomas link check" });
+      const headers = new Headers({ accept: "text/html", "user-agent": `${APP_NAME} link check` });
       const res = await beforeDeadline(fetchFn(url.href, { method: "GET", headers, redirect: "manual", signal }), signal);
       if (REDIRECT_STATUSES.has(res.status)) {
         res.body?.cancel().catch(() => undefined);

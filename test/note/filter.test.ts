@@ -84,6 +84,10 @@ describe("filterNote", () => {
     ["with spaces", "Her cooking videos — she edits them herself."],
     ["without spaces", "Her cooking videos—she edits them herself."],
     ["as a horizontal bar", "Her cooking videos ― she edits them herself."],
+    ["doubled", "Her cooking videos —— she edits them herself."],
+    ["doubled with a space between", "Her cooking videos — ― she edits them herself."],
+    ["after a comma", "Her cooking videos, — she edits them herself."],
+    ["right after a comma", "Her cooking videos,—she edits them herself."],
   ])("turns an em dash %s into a comma and keeps the sentence", (_label, draft) => {
     expect(filterNote(draft, facts())).toBe("Her cooking videos, she edits them herself.");
   });

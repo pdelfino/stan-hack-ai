@@ -232,7 +232,8 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
  *     verified, certified, guarantee, trusted, trustworthy, authentic, legit, official, human, real person.
  *   - At most 3 sentences and 400 characters in total; what goes beyond is dropped from the end.
  *   - Links in the draft are removed: the only link is the one the code appends.
- *   - An em dash (U+2014 or U+2015) becomes a comma and a space before the split, so its sentence is not lost.
+ *   - A run of em dashes (U+2014 or U+2015), with any spaces and a comma just before it, becomes one comma and one
+ *     space before the split, so its sentence is not lost.
  *   - A last sentence with no end punctuation is dropped: the answer was cut there.
  *
  * This is a seatbelt, not a wall. After folding the draft (NFKC, invisible format characters removed) it drops a
@@ -253,7 +254,7 @@ function onlyRestatesFacts(sentence: string, facts: NoteFacts): boolean {
 export function filterNote(draft: string, facts: NoteFacts): string {
   const cleaned = normalizeDraft(draft)
     // The model likes dashes. One would drop its whole sentence, so it becomes a comma.
-    .replace(/\s*[\u2014\u2015]\s*/g, ", ")
+    .replace(/\s*,?\s*(?:[\u2014\u2015]\s*)+/g, ", ")
     // A link swallows the punctuation after it; give the end of the sentence back.
     .replace(LINK, (link) => ` ${link.match(/[.!?,;:)]*$/)?.[0] ?? ""}`)
     .replace(/\p{Extended_Pictographic}/gu, " ")
@@ -290,6 +291,7 @@ function buildMessages(facts: NoteFacts): { role: "system" | "user"; content: st
     "Two or three short sentences, plain words. End every sentence with a full stop.",
     "Use only full stops and commas: no dashes, no semicolons, no brackets, no quotation marks.",
     "Use only what you are given: the two names, the event, the city, the date and the sentence the writer typed.",
+    `Write the event's name exactly as it is given, in full: ${facts.eventTitle}.`,
     "Add no praise, no quality and no fact the writer did not write.",
     "No emojis, no hashtags, no links, no web addresses. A link is added after your text.",
     "The writer's sentence sits between <writer_sentence> and </writer_sentence>.",
@@ -375,8 +377,31 @@ function countField(value: unknown): string {
   return typeof value === "number" && Number.isFinite(value) ? String(Math.trunc(value)) : "-";
 }
 
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * The model id as the log prints it: only a short safe id with a "/" in it (vendor/name), never one that starts
+ * with "sk-" or holds the key, since a key pasted into the model setting would match the safe pattern. Else "other".
+ */
+function modelField(model: string, apiKey: string | undefined): string {
+  const safe =
+    /^[A-Za-z0-9./:_-]{1,80}$/.test(model) &&
+    model.includes("/") &&
+    !model.toLowerCase().startsWith("sk-") &&
+    !(apiKey && model.includes(apiKey));
+  return safe ? model : "other";
+}
+
 /** The operator's line. It holds no key, no name, no event, no city and no text a person or the model wrote. */
-function logLine(result: NoteResult, answer: Partial<ModelAnswer>, model: string, effort: string): string {
+function logLine(
+  result: NoteResult,
+  answer: Partial<ModelAnswer>,
+  model: string,
+  effort: string,
+  apiKey: string | undefined,
+): string {
   return [
     "note",
     `source=${result.source}`,
@@ -385,14 +410,14 @@ function logLine(result: NoteResult, answer: Partial<ModelAnswer>, model: string
     `finish=${safeField(answer.finish, /^[a-z_]{1,32}$/)}`,
     `out=${countField(answer.out)}`,
     `think=${countField(answer.think)}`,
-    `model=${safeField(model, /^[A-Za-z0-9./:_-]{1,100}$/)}`,
+    `model=${modelField(model, apiKey)}`,
     `effort=${effort}`,
   ].join(" ");
 }
 
 /**
  * The bar a note of the model must clear to be used instead of the template: it says "in person", it names the
- * person met, and it carries at least half of the content words of the writer's sentence.
+ * person met, and it carries more than half of the content words of the writer's sentence.
  */
 function clearsBar(kept: string, facts: NoteFacts): boolean {
   if (!containsPhrase(kept, "in person")) return false;
@@ -400,7 +425,7 @@ function clearsBar(kept: string, facts: NoteFacts): boolean {
   if (!words(facts.subjectName).some((w) => w.length >= 2 && keptWords.has(w))) return false;
   const anchors = [...contentWords(facts.noteRaw)];
   const carried = anchors.filter((w) => keptWords.has(w)).length;
-  return carried * 2 >= anchors.length;
+  return carried * 2 > anchors.length;
 }
 
 /**
@@ -424,12 +449,14 @@ export async function writeNote(
   },
   facts: NoteFacts,
 ): Promise<NoteResult> {
-  const model = deps.model || DEFAULT_NOTE_MODEL;
-  const effort = noteEffort(deps.effort);
+  // Settings can hold anything: a value that is not a string counts as absent.
+  const model = stringOrUndefined(deps.model) || DEFAULT_NOTE_MODEL;
+  const effort = noteEffort(stringOrUndefined(deps.effort));
+  const apiKey = stringOrUndefined(deps.apiKey)?.trim();
   const answer: Partial<ModelAnswer> = {};
   const finish = (result: NoteResult): NoteResult => {
     try {
-      deps.log?.(logLine(result, answer, model, effort));
+      deps.log?.(logLine(result, answer, model, effort, apiKey));
     } catch {
       // The log is for the operator. It never changes the note.
     }
@@ -437,7 +464,6 @@ export async function writeNote(
   };
   const fallback = (why: NoteWhy): NoteResult => finish({ text: templateNote(facts), source: "template", why });
 
-  const apiKey = deps.apiKey?.trim();
   if (!apiKey) return fallback("no_key");
   if (contentWords(facts.noteRaw).size === 0) return fallback("no_anchor");
 

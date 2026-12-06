@@ -58,14 +58,14 @@ describe("writeNote", () => {
   it("gives the filtered model text with the link at the end exactly once", async () => {
     const f = fakeFetch(() =>
       modelAnswer(
-        "I met Ana in person at HackAI Toronto. Her cooking videos are great, see https://x.example.com. She is verified.",
+        "I met Ana in person at HackAI Toronto. She edits her cooking videos, see https://x.example.com. She is verified.",
       ),
     );
     const out = await writeNote({ fetch: f.fetch, apiKey: KEY, model: undefined }, facts());
     expect(out.source).toBe("model");
     expect(out.why).toBe("ok");
     expect(out.text).toBe(
-      "I met Ana in person at HackAI Toronto. Her cooking videos are great, see. https://thomas.example.dev/r/abc123",
+      "I met Ana in person at HackAI Toronto. She edits her cooking videos, see. https://thomas.example.dev/r/abc123",
     );
     expect(out.text.split(facts().link).length).toBe(2);
     expect(out.text).not.toContain(KEY);
@@ -259,11 +259,16 @@ describe("writeNote: the bar a note of the model must clear", () => {
     expect(await writeNote({ fetch: f.fetch, apiKey: KEY, model: undefined }, facts())).toEqual(template("bar"));
   });
 
-  it("uses the model's note when exactly half of the writer's content words are kept", async () => {
+  it("gives the template when exactly half of the writer's content words are kept", async () => {
     const f = fakeFetch(() => modelAnswer("I met Ana in person at HackAI Toronto. Her cooking videos are fun."));
+    expect(await writeNote({ fetch: f.fetch, apiKey: KEY, model: undefined }, facts())).toEqual(template("bar"));
+  });
+
+  it("uses the model's note when one word more than half is kept", async () => {
+    const f = fakeFetch(() => modelAnswer("I met Ana in person at HackAI Toronto. She edits her cooking videos."));
     const out = await writeNote({ fetch: f.fetch, apiKey: KEY, model: undefined }, facts());
     expect(out).toEqual({
-      text: `I met Ana in person at HackAI Toronto. Her cooking videos are fun. ${facts().link}`,
+      text: `I met Ana in person at HackAI Toronto. She edits her cooking videos. ${facts().link}`,
       source: "model",
       why: "ok",
     });
@@ -385,5 +390,123 @@ describe("writeNote: the operator's log line", () => {
       facts(),
     );
     expect(none).toEqual(template("no_key"));
+  });
+});
+
+describe("writeNote: the key never reaches the log line", () => {
+  // Stand-ins shaped like a key, not real keys.
+  const SK = "sk-or-v1-0000stand0in0not0a0real0key0000";
+
+  it("prints other when the key is pasted into the model setting", async () => {
+    const f = fakeFetch(() => modelAnswer(GOOD));
+    const log = lines();
+    await writeNote({ fetch: f.fetch, apiKey: SK, model: SK, log: log.log }, facts());
+    expect(log.seen).toHaveLength(1);
+    expect(log.seen[0]).toContain("model=other");
+    expect(log.seen[0]).not.toContain(SK);
+  });
+
+  it("prints other for a key-shaped model even with no key set", async () => {
+    const log = lines();
+    const f = fakeFetch(() => modelAnswer(GOOD));
+    const out = await writeNote({ fetch: f.fetch, apiKey: undefined, model: SK, log: log.log }, facts());
+    expect(out.why).toBe("no_key");
+    expect(log.seen).toEqual(["note source=template why=no_key status=- finish=- out=- think=- model=other effort=low"]);
+  });
+
+  it.each([
+    ["a model that holds the key", `vendor/${KEY}`],
+    ["a model that starts with sk-", "sk-vendor/model"],
+    ["a model with no slash", "plainmodel"],
+    ["a model longer than 80 characters", `vendor/${"m".repeat(80)}`],
+  ])("prints other for %s", async (_label, model) => {
+    const log = lines();
+    await writeNote({ fetch: fakeFetch(() => modelAnswer(GOOD)).fetch, apiKey: KEY, model, log: log.log }, facts());
+    expect(log.seen[0]).toContain("model=other");
+  });
+
+  it("still prints a normal model id", async () => {
+    const log = lines();
+    const f = fakeFetch(() => modelAnswer(GOOD));
+    await writeNote({ fetch: f.fetch, apiKey: KEY, model: "openai/gpt-6.1:free", log: log.log }, facts());
+    expect(log.seen[0]).toContain("model=openai/gpt-6.1:free");
+  });
+
+  const scenarios: [NoteWhy, () => Promise<Response>, string | undefined, string | undefined][] = [
+    ["ok", () => modelAnswer(GOOD), KEY, undefined],
+    ["no_key", () => modelAnswer(GOOD), undefined, undefined],
+    ["no_anchor", () => modelAnswer(GOOD), KEY, "She is so fun."],
+    ["status", () => modelAnswer(GOOD, 500), KEY, undefined],
+    ["threw", () => Promise.reject(new Error(`down ${KEY}`)), KEY, undefined],
+    ["no_text", () => modelAnswer(""), KEY, undefined],
+    ["cut", () => modelAnswer(GOOD, 200, "length"), KEY, undefined],
+    ["filtered", () => modelAnswer("A lovely afternoon."), KEY, undefined],
+    ["bar", () => modelAnswer("Ana showed me how she edits her cooking videos."), KEY, undefined],
+    ["key", () => modelAnswer(`Ana showed me in person how she edits her cooking videos ${KEY}.`), KEY, undefined],
+  ];
+
+  it.each(scenarios)("why=%s gives one line without the key, also with the key as the model", async (why, answer, apiKey, noteRaw) => {
+    // With no key set there is nothing to compare a model id with, so only the key-shaped ids are tried then.
+    const models = apiKey ? [KEY, `vendor/${KEY}`, undefined] : [KEY, undefined];
+    for (const model of models) {
+      const log = lines();
+      const f = facts(noteRaw === undefined ? {} : { noteRaw });
+      const out = await writeNote({ fetch: fakeFetch(answer).fetch, apiKey, model, log: log.log }, f);
+      expect(out.why).toBe(why);
+      expect(log.seen).toHaveLength(1);
+      expect(log.seen[0]).toContain(`why=${why}`);
+      expect(log.seen[0]).not.toContain(KEY);
+    }
+  });
+
+  it("why=timeout gives one line without the key", async () => {
+    vi.useFakeTimers();
+    const log = lines();
+    const f = fakeFetch(() => new Promise<Response>(() => {}));
+    const pending = writeNote({ fetch: f.fetch, apiKey: KEY, model: KEY, log: log.log }, facts());
+    await vi.advanceTimersByTimeAsync(NOTE_TIMEOUT_MS);
+    expect((await pending).why).toBe("timeout");
+    expect(log.seen).toHaveLength(1);
+    expect(log.seen[0]).not.toContain(KEY);
+  });
+});
+
+describe("writeNote: settings that are not strings count as absent", () => {
+  // A settings file can hold a number or an object; the types do not stop that at run time.
+  type Loose = Parameters<typeof writeNote>[0];
+
+  it.each([
+    ["effort: 3", { effort: 3 }],
+    ["effort: {}", { effort: {} }],
+  ])("%s sends the default effort and gives the model's note", async (_label, extra) => {
+    const f = fakeFetch(() => modelAnswer(GOOD));
+    const log = lines();
+    const deps = { fetch: f.fetch, apiKey: KEY, model: undefined, log: log.log, ...extra } as unknown as Loose;
+    const out = await writeNote(deps, facts());
+    expect(out.why).toBe("ok");
+    expect(JSON.parse(String(f.calls[0]!.init.body)).reasoning).toEqual({ effort: DEFAULT_NOTE_EFFORT, exclude: true });
+    expect(log.seen).toHaveLength(1);
+    expect(log.seen[0]).toContain(`effort=${DEFAULT_NOTE_EFFORT}`);
+  });
+
+  it("model: 7 sends the default model", async () => {
+    const f = fakeFetch(() => modelAnswer(GOOD));
+    const log = lines();
+    const deps = { fetch: f.fetch, apiKey: KEY, model: 7, log: log.log } as unknown as Loose;
+    const out = await writeNote(deps, facts());
+    expect(out.why).toBe("ok");
+    expect(JSON.parse(String(f.calls[0]!.init.body)).model).toBe(DEFAULT_NOTE_MODEL);
+    expect(log.seen).toEqual([
+      `note source=model why=ok status=200 finish=stop out=- think=- model=${DEFAULT_NOTE_MODEL} effort=low`,
+    ]);
+  });
+
+  it("apiKey: 5 counts as no key", async () => {
+    const f = fakeFetch(() => modelAnswer(GOOD));
+    const log = lines();
+    const deps = { fetch: f.fetch, apiKey: 5, model: undefined, log: log.log } as unknown as Loose;
+    expect(await writeNote(deps, facts())).toEqual(template("no_key"));
+    expect(f.calls.length).toBe(0);
+    expect(log.seen).toHaveLength(1);
   });
 });

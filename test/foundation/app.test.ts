@@ -84,6 +84,32 @@ describe("GET /about", () => {
     expect(html).toContain("No photo, no audio, no location, no contact list.");
     expect(html).toContain(`${APP_NAME} would not believe until he saw for himself.`);
   });
+
+  it("says what we keep: the distance and the token, only from the iPhone app", async () => {
+    const app = await makeApp();
+    const html = await (await app.request("/about")).text();
+    const keep = html.slice(html.indexOf("<h2>What we keep</h2>"), html.indexOf("<h2>Why the name</h2>"));
+    expect(keep).toContain("<p>A name, an optional link, and who confirmed whom at which event.</p>");
+    expect(keep).toContain("When both people use the iPhone app: how far apart the two phones measured each other");
+    expect(keep).toContain("the random token the phones swap to find each other by radio.");
+    expect(keep).toContain("<p>No photo, no audio, no location, no contact list.</p>");
+  });
+
+  it("says a distance can be false and an account lives in its linked browsers", async () => {
+    const app = await makeApp();
+    const html = await (await app.request("/about")).text();
+    const notSay = html.slice(html.indexOf("<h2>What it does not say</h2>"), html.indexOf("<h2>What we keep</h2>"));
+    expect(notSay).toContain("A distance next to a stamp is what the two phones reported. A changed app could report a false one.");
+    expect(notSay).toContain("A stamp never depends on it.");
+    expect(notSay).toContain("An account lives in the browsers it was linked on. Clear them all and the account is gone.");
+    expect(html).not.toContain("An account is one browser");
+  });
+
+  it("never says proof (the other forbidden words are checked for both pages below)", async () => {
+    const app = await makeApp();
+    const text = (await (await app.request("/about")).text()).replace(/<[^>]+>/g, " ");
+    expect(text).not.toMatch(/\bproof\b/i);
+  });
 });
 
 describe("the words of the two pages", () => {

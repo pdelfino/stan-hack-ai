@@ -44,7 +44,8 @@ const OLD_CODE = `This code is too old. A code works for ${CODE_MAX_AGE_SECONDS}
 const BAD_TICKET = "This form is not valid. Scan their code again.";
 const OLD_TICKET = `This took too long. After a scan you have ${minutes(TICKET_MAX_AGE_SECONDS)} minutes. Scan their code again.`;
 const OTHER_ACCOUNT = "This form was made for another account. Scan their code again.";
-const SPENT_TICKET = "This page is too old. Scan the code again.";
+// A spent ticket comes from the same code scanned again: it stays on the other screen until the next one shows.
+const SPENT_TICKET = "This code was already used. Wait for the next one, then scan again.";
 const RAN_OUT = `This stamp ran out of time. Both people have ${minutes(PENDING_STAMP_SECONDS)} minutes to confirm. Scan again.`;
 const NO_LONGER_COUNTS = "This meeting no longer counts.";
 const PAGE_SHOWS_IT = "Your page now shows it.";
@@ -357,7 +358,8 @@ export const scanLanding: Handler = async (_req, ctx, params) => {
  * A ticket works once: its signature is written to spent_tickets in the same batch that starts the stamp, so
  * the same ticket sent again starts nothing and writes nothing. What it answers depends on the stamp of the two:
  *   - still pending (a second tap on the button): 303 to /stamps/:stamp, the same place the first tap went;
- *   - no pending stamp ("This is not who I met" deleted it): 400, "This page is too old. Scan the code again."
+ *   - no pending stamp ("This is not who I met" deleted it): 400, "This code was already used. Wait for the next
+ *     one, then scan again." The same code stays on the other screen until the next one shows.
  * Only the account the ticket was made for gets either answer, and every other rule is named first, as before
  * (a closed event, a removed person, a pair whose stamp is complete).
  * To carry on after that, a person scans a new code (the screen shows one every CODE_STEP_SECONDS): every new

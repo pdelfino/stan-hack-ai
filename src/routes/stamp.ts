@@ -16,6 +16,7 @@ import {
 } from "../config";
 import { getCountingStamp, getEvent, getPerson } from "../domain/read";
 import * as stamps from "../domain/stamps";
+import { type BadgeState, badgeState } from "../domain/trust";
 import { matchCode } from "../lib/codes";
 import { readForm, redirect, respondHtml } from "../lib/http";
 import { cleanLink } from "../lib/validate";
@@ -44,6 +45,11 @@ const OLD_TICKET = `This took too long. After a scan you have ${minutes(TICKET_M
 const OTHER_ACCOUNT = "This form was made for another account. Scan their code again.";
 const RAN_OUT = `This stamp ran out of time. Both people have ${minutes(PENDING_STAMP_SECONDS)} minutes to confirm. Scan again.`;
 const NO_LONGER_COUNTS = "This meeting no longer counts.";
+const PAGE_SHOWS_IT = "Your page now shows it.";
+const ONE_MORE = "One more person has to confirm you.";
+const SOME_MORE = "More people have to confirm you.";
+const SAME_HOST_IS_ONE = "The host at the door and a stamp with the same host count as one.";
+const IN_REVIEW = "Your account is under review. Your page shows no badge until the review ends.";
 
 function limitSentence(mine: boolean, limit: number, window: string): string {
   const who = mine ? "You have" : "The other person has";
@@ -142,12 +148,31 @@ async function pendingView(ctx: Ctx, stamp: Stamp, me: Person, other: Person, bl
   )}</div>`;
 }
 
-/** A complete stamp that counts: both names, the event, the city, the date, the badge and the link to tell a friend. */
-function completeView(stamp: Stamp, me: Person, other: Person, event: EventRow): SafeHtml {
+/**
+ * The viewer's own badge at this moment, with one line about it. A stamp is one confirmation: the badge takes
+ * CONFIRMATIONS_FOR_MET different people, so a person who just finished a stamp may not have it yet.
+ * Only a person whose state is "met" reads the name of the badge. The other person's state is never shown here.
+ */
+function ownBadge(me: Person, state: BadgeState): SafeHtml {
+  if (state.state === "met") {
+    return h`${badge("met")}<p>${PAGE_SHOWS_IT} <a href="${`/p/${me.slug}`}">See your page</a></p>`;
+  }
+  if (state.state === "pending") {
+    const missing = state.need - state.have === 1 ? ONE_MORE : SOME_MORE;
+    return h`${badge("pending", `${state.have} of ${state.need}`)}<p>${missing} ${SAME_HOST_IS_ONE}</p>`;
+  }
+  return h`${badge("review")}<p>${IN_REVIEW}</p>`;
+}
+
+/**
+ * A complete stamp that counts: both names and the claim, the event, the city, the date, the viewer's own badge
+ * and the link to tell a friend.
+ */
+function completeView(stamp: Stamp, me: Person, other: Person, event: EventRow, mine: BadgeState): SafeHtml {
   const [first, second] = stamp.a_id === me.id ? [me, other] : [other, me];
   return h`<div class="stack"><p class="big">${first.name} and ${second.name} ${CLAIM}.</p><p class="muted">${event.title}, ${event.city}, ${formatDate(
     stamp.completed_at ?? stamp.created_at,
-  )}</p>${badge("met")}${linkButton(`/me/links?stamp=${stamp.id}`, `Tell a friend about ${other.name}`)}${linkButton(
+  )}</p>${ownBadge(me, mine)}${linkButton(`/me/links?stamp=${stamp.id}`, `Tell a friend about ${other.name}`)}${linkButton(
     `/p/${other.slug}`,
     `See ${other.name}'s page`,
     "quiet",
@@ -182,7 +207,7 @@ async function stampView(ctx: Ctx, stampId: string): Promise<StampView | null> {
     const pair = await stamps.checkPair(ctx.db, event.id, me.id, other.id, now);
     fragment = await pendingView(ctx, stamp, me, other, pair.ok ? null : say(pair.refusal, me.id).sentence);
   } else if ((await getCountingStamp(ctx.db, stamp.id, now)) !== null) {
-    fragment = completeView(stamp, me, other, event);
+    fragment = completeView(stamp, me, other, event, await badgeState(ctx.db, me, now));
   } else {
     // Complete, but it expired, or a check-in or a person of it was removed since.
     fragment = h`<p class="notice">${NO_LONGER_COUNTS}</p>`;
@@ -353,7 +378,9 @@ export const stampPage: Handler = async (_req, ctx, params) => {
  * GET /stamps/:stamp/live    fragment, only its two people
  * Pending: the match code in large type, the line "Read it aloud. Both screens must show the same code.",
  * who has confirmed, and my confirm button if I have not.
- * Complete: both names, the event, the date, the badge, and a link to /me/links?stamp=:stamp ("Tell a friend").
+ * Complete: both names and the claim, the event, the date, MY OWN badge at this moment (the badge when my state
+ * is "met", "Not yet" with what is missing below that, or the review mark), and a link to /me/links?stamp=:stamp
+ * ("Tell a friend"). Never the other person's badge.
  * Complete but no longer counting (expired, a check-in or a person removed): one line that says so, and no badge.
  * Void: says the stamp ran out of time and to scan again.
  */

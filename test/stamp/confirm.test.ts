@@ -5,6 +5,7 @@ import { BADGE_NAME, CLAIM } from "../../src/brand";
 import { MATCH_CODE_ALPHABET, MATCH_CODE_LENGTH, PENDING_STAMP_SECONDS, STAMP_TTL_SECONDS } from "../../src/config";
 import { getCountingStamp, listCountingStamps, pairKey } from "../../src/domain/read";
 import { matchCode } from "../../src/lib/codes";
+import type { Stamp } from "../../src/types";
 import type { TestApp } from "../helpers/app";
 import { TEST_SECRET } from "../helpers/app";
 import { formatDate } from "../../src/ui/layout";
@@ -483,6 +484,99 @@ describe("POST /stamps/:stamp/reject", () => {
     }
     expect(await allStamps(app)).toEqual([done]);
     expect(await getCountingStamp(app.db, stamp.id, app.clock.now)).toEqual(done);
+  });
+});
+
+describe("the badge on a finished stamp is the viewer's own", () => {
+  const NOT_YET = '<span class="badge-mark">Not yet</span><span class="badge-detail">1 of 2</span>';
+  const WHAT_IS_MISSING = "One more person has to confirm you. The host at the door and a stamp with the same host count as one.";
+
+  /** Two people stamp each other through the pages, and both confirm. */
+  async function finished(app: TestApp, shower: Guest, scanner: Guest, eventId: string): Promise<Stamp> {
+    const stamp = await started(app, shower, scanner, eventId);
+    expect((await confirm(app, shower, stamp.id)).status).toBe(303);
+    expect((await confirm(app, scanner, stamp.id)).status).toBe(303);
+    return stamp;
+  }
+
+  it("guest and guest, both checked in by the host: each sees the badge, and their own page shows it", async () => {
+    const { app, ana, bruno, event } = await room();
+    const stamp = await finished(app, ana, bruno, event.id);
+    for (const guest of [ana, bruno]) {
+      for (const html of [await pageOf(app, guest, stamp.id), await liveOf(app, guest, stamp.id)]) {
+        expect(html).toContain(`Ana and Bruno ${CLAIM}.`);
+        expect(html).toContain(`<span class="badge-mark">${BADGE_NAME}</span>`);
+        expect(html).toContain(`Your page now shows it. <a href="/p/${guest.person.slug}">See your page</a>`);
+        expect(html).not.toContain("Not yet");
+      }
+      // The line is true: the public page of each carries the badge.
+      expect(await (await app.request(`/p/${guest.person.slug}`)).text()).toContain(BADGE_NAME);
+    }
+  });
+
+  it("guest and host: the door and the stamp are one confirmer, so both read Not yet and neither the name of the badge", async () => {
+    const { app, host, ana, event } = await room();
+    const stamp = await finished(app, host, ana, event.id);
+    for (const viewer of [ana, host]) {
+      for (const html of [await pageOf(app, viewer, stamp.id), await liveOf(app, viewer, stamp.id)]) {
+        // The meeting is said. The badge is not: one stamp is one confirmation.
+        expect(html).toContain(`Hana Host and Ana ${CLAIM}.`);
+        expect(html).not.toContain(BADGE_NAME);
+        expect(html).toContain(NOT_YET);
+        expect(html).toContain(WHAT_IS_MISSING);
+        expect(html).toContain(`/me/links?stamp=${stamp.id}`);
+      }
+      // The same as the person's own page says.
+      expect(await (await app.request(`/p/${viewer.person.slug}`)).text()).not.toContain(BADGE_NAME);
+    }
+  });
+
+  it("a host's own view: Not yet after one stamp, the badge once a second person confirmed them", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    const first = await finished(app, host, ana, event.id);
+    expect(await pageOf(app, host, first.id)).toContain(NOT_YET);
+    const second = await finished(app, bruno, host, event.id);
+    for (const stamp of [first, second]) {
+      const html = await pageOf(app, host, stamp.id);
+      expect(html).toContain(`<span class="badge-mark">${BADGE_NAME}</span>`);
+      expect(html).toContain("Your page now shows it.");
+      expect(html).not.toContain("Not yet");
+    }
+    // The host's badge is the host's. Ana and Bruno still have one confirmer each: that same host.
+    for (const [guest, stamp] of [
+      [ana, first],
+      [bruno, second],
+    ] as const) {
+      const html = await pageOf(app, guest, stamp.id);
+      expect(html).not.toContain(BADGE_NAME);
+      expect(html).toContain(NOT_YET);
+    }
+  });
+
+  it("a person who has the badge sees it next to a person who has not, and the other way round", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    await finished(app, ana, bruno, event.id);
+    // Ana: the host at the door and Bruno. The host: only Ana.
+    const withHost = await finished(app, ana, host, event.id);
+    expect(await pageOf(app, ana, withHost.id)).toContain(`<span class="badge-mark">${BADGE_NAME}</span>`);
+    const hosts = await pageOf(app, host, withHost.id);
+    expect(hosts).toContain(`Ana and Hana Host ${CLAIM}.`);
+    expect(hosts).not.toContain(BADGE_NAME);
+    expect(hosts).toContain(NOT_YET);
+  });
+
+  it("an account under review sees the review mark, and never the name of the badge", async () => {
+    const { app, ana, bruno, event } = await room();
+    const stamp = await finished(app, ana, bruno, event.id);
+    await app.db.run("INSERT INTO flags (person_id, score, reason, run_at) VALUES (?, ?, ?, ?)", ana.person.id, 0.9, "test", app.clock.now);
+    for (const html of [await pageOf(app, ana, stamp.id), await liveOf(app, ana, stamp.id)]) {
+      expect(html).toContain(`Ana and Bruno ${CLAIM}.`);
+      expect(html).toContain('<span class="badge-mark">Under review</span>');
+      expect(html).not.toContain(BADGE_NAME);
+      expect(html).not.toContain("Not yet");
+    }
+    // Bruno's state is his own.
+    expect(await pageOf(app, bruno, stamp.id)).toContain(`<span class="badge-mark">${BADGE_NAME}</span>`);
   });
 });
 

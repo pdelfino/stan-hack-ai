@@ -136,7 +136,7 @@ describe("the words of every page of the slice", () => {
   }
 
   it("never make a claim the product does not make, use no long dash, and carry no style or script of their own", async () => {
-    const { app, ana, bruno, carla, event } = await room();
+    const { app, host, ana, bruno, carla, event } = await room();
     const pages: Array<[string, string]> = [];
     const keep = async (name: string, res: Response | Promise<Response>): Promise<void> => {
       pages.push([name, await (await res).text()]);
@@ -161,6 +161,11 @@ describe("the words of every page of the slice", () => {
     await keep("stamp, complete", app.request(`/stamps/${stamp.id}`, { as: bruno.cookie }));
     await keep("stamp, cannot undo", app.request(`/stamps/${stamp.id}/reject`, { as: bruno.cookie, form: {} }));
     await keep("scan, already stamped", app.request(await codePath(app, ana, event.id), { as: bruno.cookie }));
+    // Carla and the host: the door and the stamp are one confirmer, so Carla's badge is not there yet.
+    const withHost = await started(app, host, carla, event.id);
+    await confirm(app, host, withHost.id);
+    await confirm(app, carla, withHost.id);
+    await keep("stamp, complete, badge not yet", app.request(`/stamps/${withHost.id}`, { as: carla.cookie }));
     const second = await started(app, ana, carla, event.id);
     app.clock.now += PENDING_STAMP_SECONDS + 1;
     await keep("stamp, void", app.request(`/stamps/${second.id}`, { as: carla.cookie }));
@@ -176,7 +181,8 @@ describe("the words of every page of the slice", () => {
       expect(inlineCode(html), name).toEqual([]);
       expect(html, name).toMatch(/^<!doctype html>/);
     }
-    // Only the page of a complete stamp carries the name of the badge.
+    // Only the page of a complete stamp, read by a person whose own state is "met", carries the name of the badge.
+    expect(pages.map(([name]) => name)).toContain("stamp, complete, badge not yet");
     for (const [name, html] of pages) {
       expect(html.includes(BADGE_NAME), name).toBe(name === "stamp, complete");
     }

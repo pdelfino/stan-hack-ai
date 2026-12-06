@@ -212,6 +212,16 @@ describe("GET /e/:event/code/live, after someone scanned my code", () => {
     expect(html).not.toContain("/confirm");
   });
 
+  it("does not hold my screen for a person whose account was removed after the scan", async () => {
+    const { app, ana, bruno, event } = await room();
+    await started(app, ana, bruno, event.id);
+    await removePerson(app, bruno.person.id);
+    const html = await (await app.request(`/e/${event.id}/code/live`, { as: ana.cookie })).text();
+    expect(html).toContain('class="qr"');
+    expect(html).not.toContain("/confirm");
+    expect(html).not.toContain(bruno.person.name);
+  });
+
   it("escapes the name of the person who scanned", async () => {
     const { app, ana, event } = await room();
     const mallory = await app.addPerson({ name: EVIL });

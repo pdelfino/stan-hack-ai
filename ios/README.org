@@ -13,7 +13,7 @@ The distance never decides anything. A stamp made in a browser works the same as
 
 Links to other sites open in Safari, a redirect to another site too (the button of a friend link): the page stays as it was, with no message. The "Text", "WhatsApp" and "Email" buttons open those apps. No script goes into the pages.
 
-When a page does not load, the app says so and offers "Try again". It loads again the address that failed, a scanned code included. A form is never posted twice: after a failed post, it reloads the page shown.
+When a page does not load, the app says so and offers "Try again". It loads again the address that failed, a scanned code included. After a failed post it does not post that form again; it reloads the page shown, which can itself be the answer to an earlier post.
 
 * Limits
 

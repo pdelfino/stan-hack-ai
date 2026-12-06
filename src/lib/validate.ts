@@ -12,11 +12,12 @@ const INVISIBLE = /[\u{61C}\u{200B}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2060}\u{2
 
 /**
  * Step one: every default ignorable code point (the Hangul fillers, the variation selectors, the combining grapheme
- * joiner, the invisible operators, the soft hyphen...), every format character, and the blank Braille pattern.
+ * joiner, the invisible operators, the soft hyphen...), every format character, the blank Braille pattern, the musical
+ * null notehead (U+1D159) and the Khitan small script filler (U+16FE4).
  * Left for step two, which looks at their neighbours: the zero width non-joiner and joiner, U+FE0F, the tag characters.
  */
 const NAME_BLANK =
-  /(?!\u{200C}|\u{200D}|\u{FE0F}|[\u{E0020}-\u{E007F}])[\p{Default_Ignorable_Code_Point}\p{Cf}\u{2800}]/gu;
+  /(?!\u{200C}|\u{200D}|\u{FE0F}|[\u{E0020}-\u{E007F}])[\p{Default_Ignorable_Code_Point}\p{Cf}\u{2800}\u{1D159}\u{16FE4}]/gu;
 
 /**
  * Step two keeps these whole, as groups 1 to 4, and drops every other character of step two's set:

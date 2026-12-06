@@ -184,6 +184,7 @@ describe("the link is not found: the quiet Not found yet", () => {
       };
       const { page } = await check(app, cookie);
       expect(seen.map((one) => one.url)).toEqual(["https://stan.store/ana"]);
+      expect(hosts(seen).every((host) => host === "stan.store")).toBe(true);
       expect(await checkedAt(app, me.id)).toBeNull();
       expect(page).toContain("Not found yet.");
       expect(page).not.toContain(MARKER);
@@ -321,7 +322,8 @@ describe("the link is not found: the quiet Not found yet", () => {
       new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(new TextEncoder().encode("<html>"));
+            // Even my link in the first part does not count: a page that never finishes is not read.
+            controller.enqueue(new TextEncoder().encode(`<html><a href="${mine}">me</a>`));
           },
           pull() {
             return new Promise(() => undefined);
@@ -335,7 +337,6 @@ describe("the link is not found: the quiet Not found yet", () => {
     const res = await pending;
     expect(res.headers.get("location")).toBe("/me/site?checked=no");
     expect(await checkedAt(app, me.id)).toBeNull();
-    expect(mine).toBeTruthy();
   });
 
   const notHtml: Array<[string, () => Response]> = [
@@ -427,6 +428,8 @@ describe("fetchableUrl and containsLinkTo", () => {
     expect(fetchableUrl("https://stan.store/ana")?.href).toBe("https://stan.store/ana");
     expect(fetchableUrl("https://www.instagram.com/ana")?.hostname).toBe("www.instagram.com");
     expect(fetchableUrl("https://stan.store:443/ana")?.href).toBe("https://stan.store/ana");
+    // Upper case of an allowed host is that host: the parser writes it in lower case before the check.
+    expect(fetchableUrl("https://STAN.STORE/ana")?.href).toBe("https://stan.store/ana");
     for (const bad of [
       "https://evilstan.store/",
       "https://stan.store.evil.example/",

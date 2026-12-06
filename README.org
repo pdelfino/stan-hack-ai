@@ -98,6 +98,7 @@ The code was written by Claude Code agents, and the method is part of the entry.
 - In a small room an honest account can be flagged. In that rehearsal the detector flagged the four guests who had stamped only each other, and also one honest guest: four stamps away from the host, and stamped with one of the four. A flag is a suggestion on the host's screen. A person's public page changes only when the host presses the button that puts flagged accounts under review.
 - An account lives in the browsers it was linked on. There is no list of them and no way to remove one yet, and when all of them are cleared the account is lost.
 - The link back from a creator's own site is checked only on sites that show the page without a sign-in.
+- A friend link's count of opens also counts the fetch a messaging app makes to draw its link preview, so "opened 1 time" can show before any friend opened it. Found on the last night; the fix is built and waits for its review (issue #1).
 - There is nothing to install, on purpose: a person at the door only scans a code. Thomas has no web app manifest either. A page added to a phone's home screen keeps its own sign-in, apart from the browser, so a code scanned with the camera would open in the browser as a stranger.
 
 * Shaped like, not built on

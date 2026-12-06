@@ -196,6 +196,14 @@ describe("metBy", () => {
     await app.addStamp(event.id, ana.id, dani.id);
     await app.addStamp(event.id, ana.id, edu.id, { completed: false });
     await app.addStamp(event.id, host.id, ana.id);
+    // The same removals on the other side of a stamp, at a second event: Carla on the b side, Dani on the a side.
+    // And a pending stamp given an expiry by hand, which still must not count.
+    const second = await app.addEvent(host.id);
+    for (const person of [ana, carla, dani, edu]) await app.addCheckin(second.id, person.id);
+    await app.addStamp(second.id, ana.id, carla.id);
+    await app.addStamp(second.id, dani.id, ana.id);
+    const pending = await app.addStamp(second.id, edu.id, ana.id, { completed: false });
+    await app.db.run("UPDATE stamps SET expires_at = ? WHERE id = ?", app.clock.now + STAMP_TTL_SECONDS, pending.id);
     await app.db.run("UPDATE checkins SET removed_at = ? WHERE person_id = ?", app.clock.now, dani.id);
     await app.db.run("UPDATE people SET removed_at = ? WHERE id = ?", app.clock.now, carla.id);
     const same = async (): Promise<void> => {

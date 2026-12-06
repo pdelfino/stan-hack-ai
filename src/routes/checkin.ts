@@ -18,6 +18,8 @@ export const REMOVED_LINE = "The host removed this account from this event.";
 export const OLD_TICKET_LINE = "This check-in took too long. Scan the host's screen again.";
 export const NOT_OPEN_LINE = "This event has not opened yet.";
 export const STALE_PAGE_LINE = "This page is too old. Scan the code at the door again.";
+/** The words of the code page (src/routes/stamp.ts) for an account under review, on the event page too. */
+export const UNDER_REVIEW_LINE = "This account is under review. It cannot make a stamp.";
 
 /**
  * The door cookie ties a check-in ticket to the browser that scanned the code.
@@ -197,6 +199,7 @@ function clearDoor(res: Response, ctx: Ctx): Response {
  * The attendee's page for one event. With an active check-in: "You are in", the event, a large button to
  * /e/:event/code ("Show my code"), one line that says to scan another person's code with the phone's camera,
  * and the people they met here (name, link to their page) and any pending stamp. Without one: how to check in.
+ * An account under review: the code page's line for it (UNDER_REVIEW_LINE), and nothing else.
  */
 export const eventPage: Handler = async (_req, ctx, params) => {
   const event = await getEvent(ctx.db, params.event ?? "");
@@ -204,6 +207,12 @@ export const eventPage: Handler = async (_req, ctx, params) => {
   const now = ctx.now();
   const me = ctx.me;
   const heading = h`<h1>${event.title}</h1><p class="muted">${event.city}, ${formatDate(event.opens_at)}</p>`;
+  // An account under review (removed_at set, as the stamp routes decide) cannot make a stamp or check in.
+  // It reads the words of the code page, and never "You are in" or a button to a code it cannot show.
+  if (me !== null && me.removed_at !== null) {
+    const body = h`<div class="stack">${heading}<p class="error">${UNDER_REVIEW_LINE}</p></div>`;
+    return respondHtml(layout({ title: event.title, body, me }));
+  }
   const checkin = me === null ? null : await getAnyCheckin(ctx.db, event.id, me.id);
 
   if (me === null || checkin === null || checkin.removed_at !== null) {

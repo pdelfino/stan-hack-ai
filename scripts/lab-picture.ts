@@ -17,17 +17,17 @@ import { findSuspects, rank } from "../src/detector/rank";
 /** The colours of the stylesheet (src/ui/assets.ts). A presentation attribute cannot read a CSS variable. */
 const PAPER = "#f5f0e6";
 const INK = "#1a1714";
-const MUTED = "#6b6258";
 const STAMP = "#c0341d";
-const SANS = "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif";
 
-/** The canvas. Wider than tall, for a projector; the legend sits in a band under the room. */
+/**
+ * The canvas the room is laid out in. Wider than tall, for a projector. The picture holds only dots and lines: the
+ * legend is text on the page, so it reads on a phone. The viewBox is cut to the marks, with MARGIN around them.
+ */
 const WIDTH = 960;
 const ROOM_HEIGHT = 700;
-const LEGEND_HEIGHT = 120;
-const HEIGHT = ROOM_HEIGHT + LEGEND_HEIGHT;
 const CX = WIDTH / 2;
 const CY = ROOM_HEIGHT / 2;
+const MARGIN = 16;
 /** The room is laid out on circles stretched sideways by this much, to use the width of a screen. */
 const STRETCH_X = 1.3;
 /** Distance from the middle of the room to the middle of each event's disc, and to each knot. */
@@ -64,13 +64,45 @@ export interface LabNumbers {
   /** Accounts the detector flags for review, and how many of them are planted or honest. */
   flagged: number;
   plantedFlagged: number;
+  /** Planted fake accounts the detector does not flag: the ones it misses. */
+  plantedNotFlagged: number;
   honestFlagged: number;
+}
+
+/** The four marks of the legend, each a small inline SVG drawn with the same attributes as in the picture. */
+export interface LabMarks {
+  host: string;
+  dot: string;
+  ring: string;
+  thread: string;
 }
 
 export interface Lab {
   svg: string;
   numbers: LabNumbers;
+  marks: LabMarks;
 }
+
+/** The attributes of each mark, shared by the picture and the legend. */
+const HOST_ATTRS = `fill="${STAMP}" stroke="${PAPER}" stroke-width="2.5"`;
+const DOT_ATTRS = `fill="${INK}"`;
+const RING_ATTRS = `fill="${PAPER}" stroke="${INK}" stroke-width="${RING_STROKE}"`;
+const THREAD_ATTRS = `fill="none" stroke="${STAMP}" stroke-width="3.5" stroke-linecap="round"`;
+
+/**
+ * A mark of the legend, sized to sit on a line of text: 20 by 16 pixels, the mark's centre about 6 pixels above the
+ * baseline (an inline SVG sits on the baseline, and the page may write no CSS to move it).
+ */
+function legendMark(inner: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="16" viewBox="0 0 30 24" aria-hidden="true">${inner}</svg>`;
+}
+
+const MARKS: LabMarks = {
+  host: legendMark(`<circle cx="15" cy="15" r="${HOST_R}" ${HOST_ATTRS}/>`),
+  dot: legendMark(`<circle cx="15" cy="15" r="${DOT_R}" ${DOT_ATTRS}/>`),
+  ring: legendMark(`<circle cx="15" cy="15" r="${RING_R}" ${RING_ATTRS}/>`),
+  thread: legendMark(`<path d="M3 15H27" ${THREAD_ATTRS}/>`),
+};
 
 interface Point {
   x: number;
@@ -334,40 +366,33 @@ export function drawLab(): Lab {
   const rings = [...honestIds, ...fakeIds].filter((id) => flagged.has(id));
   const hosts = graph.nodes.filter((id) => roots.has(id));
 
-  const legendY = ROOM_HEIGHT + 30;
-  const col = [70, 520];
-  const row = [legendY, legendY + 50];
-  const label = (x: number, y: number, text: string): string =>
-    `<text x="${x + 34}" y="${y}" dy="0.35em">${text}</text>`;
-  const legend = [
-    `<g font-family="${SANS}" font-size="26" fill="${INK}">`,
-    `<circle cx="${col[0]! + 10}" cy="${row[0]}" r="${HOST_R}" fill="${STAMP}" stroke="${PAPER}" stroke-width="2"/>`,
-    label(col[0]!, row[0]!, "Host: trust starts here"),
-    `<circle cx="${col[0]! + 10}" cy="${row[1]}" r="${DOT_R + 1}" fill="${INK}"/>`,
-    label(col[0]!, row[1]!, "Account not flagged"),
-    `<circle cx="${col[1]! + 10}" cy="${row[1]}" r="${RING_R + 1}" fill="${PAPER}" stroke="${INK}" stroke-width="${RING_STROKE}"/>`,
-    label(col[1]!, row[1]!, "Flagged for review"),
-    `<path d="M${col[1]! - 6} ${row[0]}H${col[1]! + 26}" stroke="${STAMP}" stroke-width="4" stroke-linecap="round"/>`,
-    label(col[1]!, row[0]!, "Stamp from a planted group"),
-    "</g>",
-  ].join("");
+  // The viewBox: the marks and a margin, nothing else, so no empty band shows inside the picture's box.
+  const xs = placed.map((p) => p.x);
+  const ys = placed.map((p) => p.y);
+  const left = Math.floor(Math.min(...xs) - MARGIN);
+  const top = Math.floor(Math.min(...ys) - MARGIN);
+  const width = Math.ceil(Math.max(...xs) + MARGIN) - left;
+  const height = Math.ceil(Math.max(...ys) + MARGIN) - top;
+
+  // The words for a reader who cannot see the picture, from the room itself.
+  const threadCounts = groups.map((g) => threadsOf.get(g)!.length);
+  const fewest = Math.min(...threadCounts);
+  const most = Math.max(...threadCounts);
+  const ties = fewest === most ? `${fewest}` : `${fewest} to ${most}`;
+  const missed = fakeIds.filter((id) => !flagged.has(id)).length;
+  const label =
+    `A made-up room: ${events.length} events, each a crowd of attendees around its host, and ${groups.length} planted groups ` +
+    `of fake accounts at the rim, each tied to the room by ${ties} stamps. ${flagged.size} accounts are hollow rings, flagged for review; ` +
+    `${missed} planted fake accounts are not flagged.`;
 
   const svg = [
-    `<svg class="map" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="A made-up room: five events, each a crowd of attendees around its host, and twenty planted groups of fake accounts at the rim, each tied to the room by one or two stamps.">`,
-    `<rect width="${WIDTH}" height="${HEIGHT}" fill="${PAPER}"/>`,
+    `<svg class="map" xmlns="http://www.w3.org/2000/svg" viewBox="${left} ${top} ${width} ${height}" role="img" aria-label="${label}">`,
     `<path d="${path(roomEdges)}" fill="none" stroke="${INK}" stroke-width="1" stroke-opacity="0.17"/>`,
     `<path d="${path(knotEdges)}" fill="none" stroke="${INK}" stroke-width="1.1" stroke-opacity="0.5"/>`,
-    `<path d="${path(threads.map((t) => [t.fake, t.honest]))}" fill="none" stroke="${STAMP}" stroke-width="3.5" stroke-linecap="round"/>`,
-    `<g fill="${INK}">${dots.map((id) => circle(id, "dot", DOT_R)).join("")}</g>`,
-    `<g fill="${PAPER}" stroke="${INK}" stroke-width="${RING_STROKE}">${rings.map((id) => circle(id, "ring", RING_R)).join("")}</g>`,
-    `<g fill="${STAMP}" stroke="${PAPER}" stroke-width="2.5">${hosts.map((id) => circle(id, "host", HOST_R)).join("")}</g>`,
-    `<g font-family="${SANS}" font-size="23" fill="${MUTED}">`,
-    `<text x="24" y="36">Each knot at the rim</text>`,
-    `<text x="24" y="64">is a planted group</text>`,
-    `<text x="24" y="92">of fake accounts</text>`,
-    "</g>",
-    `<path d="M24 ${ROOM_HEIGHT}H${WIDTH - 24}" stroke="${MUTED}" stroke-opacity="0.4"/>`,
-    legend,
+    `<path d="${path(threads.map((t) => [t.fake, t.honest]))}" ${THREAD_ATTRS}/>`,
+    `<g ${DOT_ATTRS}>${dots.map((id) => circle(id, "dot", DOT_R)).join("")}</g>`,
+    `<g ${RING_ATTRS}>${rings.map((id) => circle(id, "ring", RING_R)).join("")}</g>`,
+    `<g ${HOST_ATTRS}>${hosts.map((id) => circle(id, "host", HOST_R)).join("")}</g>`,
     "</svg>",
   ].join("");
 
@@ -381,9 +406,10 @@ export function drawLab(): Lab {
     groups: groups.length,
     flagged: flagged.size,
     plantedFlagged,
+    plantedNotFlagged: built.fake.length - plantedFlagged,
     honestFlagged: flagged.size - plantedFlagged,
   };
-  return { svg, numbers };
+  return { svg, numbers, marks: MARKS };
 }
 
 /** The file src/ui/lab-picture.ts, exactly as make lab writes it. */
@@ -399,9 +425,16 @@ export const LAB_NUMBERS = {
 ${fields}
 } as const;
 
-/** The picture: an inline SVG with presentation attributes only (no style attribute). */
+/** The picture: an inline SVG of dots and lines, with presentation attributes only (no style attribute). */
 export const LAB_SVG =
   ${JSON.stringify(lab.svg)};
+
+/** The marks of the legend under the picture: small inline SVGs drawn like the marks of LAB_SVG. */
+export const LAB_MARKS = {
+${Object.entries(lab.marks)
+  .map(([k, v]) => `  ${k}: ${JSON.stringify(v)},`)
+  .join("\n")}
+} as const;
 `;
 }
 

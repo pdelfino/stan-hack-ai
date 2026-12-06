@@ -158,6 +158,43 @@ export function justBefore(app: TestApp, statement: RegExp, action: () => Promis
   };
 }
 
+/**
+ * Runs work and counts every query it sends to the database: all, first, run, and each statement of a batch.
+ * The session lookup of a request is one of them.
+ */
+export async function countQueries<T>(app: TestApp, work: () => Promise<T>): Promise<{ result: T; queries: number }> {
+  const db = app.db;
+  const all = db.all.bind(db);
+  const first = db.first.bind(db);
+  const run = db.run.bind(db);
+  const batch = db.batch.bind(db);
+  let queries = 0;
+  db.all = (sql, ...params) => {
+    queries += 1;
+    return all(sql, ...params);
+  };
+  db.first = (sql, ...params) => {
+    queries += 1;
+    return first(sql, ...params);
+  };
+  db.run = (sql, ...params) => {
+    queries += 1;
+    return run(sql, ...params);
+  };
+  db.batch = (statements) => {
+    queries += statements.length;
+    return batch(statements);
+  };
+  try {
+    return { result: await work(), queries };
+  } finally {
+    db.all = all;
+    db.first = first;
+    db.run = run;
+    db.batch = batch;
+  }
+}
+
 export const WRITES_A_STAMP = /^\s*INSERT INTO stamps/;
 export const CONFIRMS_A_STAMP = /^\s*UPDATE stamps/;
 export const DELETES_A_STAMP = /^\s*DELETE FROM stamps/;

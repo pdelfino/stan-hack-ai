@@ -20,14 +20,19 @@ import {
   TICKET_MAX_AGE_SECONDS,
 } from "../config";
 import { type CodeRefusal, currentStep, signCode, verifyCode } from "../lib/codes";
+import { personColumns } from "../lib/db";
 import { newId } from "../lib/ids";
 import type { Db, EventRow, Person, Stamp } from "../types";
-import { getActiveCheckin, getEvent, getPerson, isEventOpen, pairKey } from "./read";
+import { getEvent, isEventOpen, pairKey } from "./read";
 
 const HOUR_SECONDS = 3600;
 const DAY_SECONDS = 24 * 3600;
 
 const STAMP_COLUMNS = "id, event_id, a_id, b_id, pair_key, created_at, a_ok_at, b_ok_at, completed_at, expires_at";
+/** STAMP_COLUMNS for the alias s, for a join. */
+const S_COLUMNS = STAMP_COLUMNS.split(", ")
+  .map((column) => `s.${column}`)
+  .join(", ");
 
 // ---------- the state of one stamp ----------
 
@@ -140,6 +145,8 @@ export async function readStampTicket(secret: string, ticket: string, now: numbe
 }
 
 // ---------- the rules about the event and the people ----------
+// The fragments of this slice are polled every few seconds. So each read below is one query whatever the
+// number of rows: no page of this slice runs one query per stamp or per person.
 
 /** Not open yet, or closed. Null while the event is open. */
 export function eventRefusal(event: EventRow, now: number): Refusal | null {
@@ -147,38 +154,107 @@ export function eventRefusal(event: EventRow, now: number): Refusal | null {
   return { rule: now < event.opens_at ? "event_not_open_yet" : "event_closed" };
 }
 
-/** True when this person has a check-in row at this event, removed or not. */
-export async function hasCheckinRow(db: Db, eventId: string, personId: string): Promise<boolean> {
-  const row = await db.first<{ person_id: string }>(
-    "SELECT person_id FROM checkins WHERE event_id = ? AND person_id = ?",
-    eventId,
-    personId,
-  );
-  return row !== null;
+/** A person as a stamp at one event sees them: the account, the check-in there, and the stamps they started lately. */
+export interface Member {
+  person: Person;
+  /** Their check-in at the event: active, removed by the host, or none at all. */
+  checkin: "active" | "removed" | "none";
+  /** The stamp rows they are part of with created_at in the last hour: pending, complete and void alike. */
+  startedLastHour: number;
+  /** The same for the last day. */
+  startedLastDay: number;
+}
+
+type MemberRow = Person & {
+  checkin_person: string | null;
+  checkin_removed_at: number | null;
+  started_hour: number;
+  started_day: number;
+};
+
+/** Five values: an hour ago, a day ago, the event, and two person ids (the same id twice for one person). */
+const MEMBERS = `
+  SELECT ${personColumns("p")}, c.person_id AS checkin_person, c.removed_at AS checkin_removed_at,
+    (SELECT count(*) FROM stamps s WHERE (s.a_id = p.id OR s.b_id = p.id) AND s.created_at > ?) AS started_hour,
+    (SELECT count(*) FROM stamps s WHERE (s.a_id = p.id OR s.b_id = p.id) AND s.created_at > ?) AS started_day
+  FROM people p
+  LEFT JOIN checkins c ON c.event_id = ? AND c.person_id = p.id
+  WHERE p.id IN (?, ?)`;
+
+async function readMembers(db: Db, eventId: string, personId: string, otherId: string, now: number): Promise<Map<string, Member>> {
+  const rows = await db.all<MemberRow>(MEMBERS, now - HOUR_SECONDS, now - DAY_SECONDS, eventId, personId, otherId);
+  const members = new Map<string, Member>();
+  for (const { checkin_person, checkin_removed_at, started_hour, started_day, ...person } of rows) {
+    members.set(person.id, {
+      person,
+      checkin: checkin_person === null ? "none" : checkin_removed_at === null ? "active" : "removed",
+      startedLastHour: started_hour,
+      startedLastDay: started_day,
+    });
+  }
+  return members;
+}
+
+/** One person at one event, in one query. Null when there is no such person. */
+export async function readMember(db: Db, eventId: string, personId: string, now: number): Promise<Member | null> {
+  return (await readMembers(db, eventId, personId, personId, now)).get(personId) ?? null;
 }
 
 /**
  * What keeps one person out of a stamp at this event: the account is removed (under review),
  * there is no check-in, or the host removed the check-in. Null when nothing does.
  */
-export async function memberRefusal(db: Db, eventId: string, person: Person): Promise<Refusal | null> {
-  if (person.removed_at !== null) return { rule: "under_review", personId: person.id };
-  if ((await getActiveCheckin(db, eventId, person.id)) !== null) return null;
-  const removed = await hasCheckinRow(db, eventId, person.id);
-  return { rule: removed ? "removed_from_event" : "not_checked_in", personId: person.id };
+export function memberRefusal(member: Member): Refusal | null {
+  const personId = member.person.id;
+  if (member.person.removed_at !== null) return { rule: "under_review", personId };
+  if (member.checkin === "active") return null;
+  return { rule: member.checkin === "removed" ? "removed_from_event" : "not_checked_in", personId };
+}
+
+/** What a stamp between two people at an event depends on. */
+export interface PairFacts {
+  firstId: string;
+  secondId: string;
+  /** Null when there is no such event. */
+  event: EventRow | null;
+  /** Null when there is no such person. */
+  first: Member | null;
+  second: Member | null;
+}
+
+/** The event and the two people, in two queries. */
+export async function readPair(db: Db, eventId: string, firstId: string, secondId: string, now: number): Promise<PairFacts> {
+  const [event, members] = await Promise.all([getEvent(db, eventId), readMembers(db, eventId, firstId, secondId, now)]);
+  return { firstId, secondId, event, first: members.get(firstId) ?? null, second: members.get(secondId) ?? null };
 }
 
 export interface Pair {
   event: EventRow;
-  first: Person;
-  second: Person;
+  first: Member;
+  second: Member;
 }
 
 /**
  * The rules that hold from the scan to the last confirmation: two different people, an event that is open,
  * neither person removed, both with an active check-in. Gives the first broken rule (the first person's before
- * the second's), or the event and the two people.
+ * the second's), or the event and the two people. Reads nothing.
  */
+export function judgePair(facts: PairFacts, now: number): ({ ok: true } & Pair) | Refused {
+  const { firstId, secondId, event, first, second } = facts;
+  if (firstId === secondId) return refuse("same_person", firstId);
+  if (event === null) return refuse("no_event");
+  const closed = eventRefusal(event, now);
+  if (closed !== null) return { ok: false, refusal: closed };
+  if (first === null) return refuse("no_person", firstId);
+  if (second === null) return refuse("no_person", secondId);
+  for (const member of [first, second]) {
+    const out = memberRefusal(member);
+    if (out !== null) return { ok: false, refusal: out };
+  }
+  return { ok: true, event, first, second };
+}
+
+/** readPair, then judgePair: two queries. */
 export async function checkPair(
   db: Db,
   eventId: string,
@@ -186,18 +262,7 @@ export async function checkPair(
   secondId: string,
   now: number,
 ): Promise<({ ok: true } & Pair) | Refused> {
-  if (firstId === secondId) return refuse("same_person", firstId);
-  const [event, first, second] = await Promise.all([getEvent(db, eventId), getPerson(db, firstId), getPerson(db, secondId)]);
-  if (event === null) return refuse("no_event");
-  const closed = eventRefusal(event, now);
-  if (closed !== null) return { ok: false, refusal: closed };
-  if (first === null) return refuse("no_person", firstId);
-  if (second === null) return refuse("no_person", secondId);
-  for (const person of [first, second]) {
-    const out = await memberRefusal(db, eventId, person);
-    if (out !== null) return { ok: false, refusal: out };
-  }
-  return { ok: true, event, first, second };
+  return judgePair(await readPair(db, eventId, firstId, secondId, now), now);
 }
 
 // ---------- reading stamps ----------
@@ -217,28 +282,32 @@ export function getStampOfPair(db: Db, eventId: string, personId: string, otherI
   return db.first<Stamp>(`SELECT ${STAMP_COLUMNS} FROM stamps WHERE pair_key = ?`, pairKey(eventId, personId, otherId));
 }
 
+/** A pending stamp on the code page of the person who showed the code, with the person who scanned it. */
+export interface ShownStamp {
+  stamp: Stamp;
+  /** Who scanned: b_id of the stamp. */
+  other: { id: string; name: string };
+}
+
 /**
- * The pending stamps at this event where this person showed the code (a_id), oldest first.
- * Void stamps are left out. This is what a person's code page asks about.
+ * The pending stamps at this event where this person showed the code (a_id), oldest first, each with the person
+ * who scanned. A person's code page asks this every few seconds: ONE query, whatever the number of stamps.
+ * Void stamps are left out. So is a stamp the other person can no longer confirm (their account is removed, or
+ * their check-in is missing or removed): it must not hold the screen.
  */
-export function listPendingShownBy(db: Db, eventId: string, personId: string, now: number): Promise<Stamp[]> {
-  return db.all<Stamp>(
-    `SELECT ${STAMP_COLUMNS} FROM stamps WHERE event_id = ? AND a_id = ? AND completed_at IS NULL AND created_at >= ? ORDER BY created_at, id`,
+export async function listPendingShownBy(db: Db, eventId: string, personId: string, now: number): Promise<ShownStamp[]> {
+  const rows = await db.all<Stamp & { other_name: string }>(
+    `SELECT ${S_COLUMNS}, o.name AS other_name
+     FROM stamps s
+     JOIN people o ON o.id = s.b_id AND o.removed_at IS NULL
+     JOIN checkins c ON c.event_id = s.event_id AND c.person_id = s.b_id AND c.removed_at IS NULL
+     WHERE s.event_id = ? AND s.a_id = ? AND s.completed_at IS NULL AND s.created_at >= ?
+     ORDER BY s.created_at, s.id`,
     eventId,
     personId,
     now - PENDING_STAMP_SECONDS,
   );
-}
-
-/** The stamp rows a person is part of with created_at after since: pending, complete and void alike. */
-export async function startedSince(db: Db, personId: string, since: number): Promise<number> {
-  const row = await db.first<{ n: number }>(
-    "SELECT count(*) AS n FROM stamps WHERE (a_id = ? OR b_id = ?) AND created_at > ?",
-    personId,
-    personId,
-    since,
-  );
-  return row?.n ?? 0;
+  return rows.map(({ other_name, ...stamp }) => ({ stamp, other: { id: stamp.b_id, name: other_name } }));
 }
 
 // ---------- starting a stamp ----------
@@ -257,26 +326,29 @@ export type StartCheck =
   | Refused;
 
 /**
- * May these two start a stamp now? Reads only. The scanner's own broken rule is named before the shower's.
- * A pair with a complete stamp at this event is refused. A pair with a pending stamp carries on with it,
- * whatever the limits say: nothing new is started.
+ * May these two start a stamp now? Reads only, in three queries. The scanner's own broken rule is named before
+ * the shower's. A pair with a complete stamp at this event is refused. A pair with a pending stamp carries on
+ * with it, whatever the limits say: nothing new is started.
  */
 export async function checkStart(db: Db, input: StartInput): Promise<StartCheck> {
   const { eventId, showerId, scannerId, now } = input;
-  const pair = await checkPair(db, eventId, scannerId, showerId, now);
+  const [facts, existing] = await Promise.all([
+    readPair(db, eventId, scannerId, showerId, now),
+    getStampOfPair(db, eventId, showerId, scannerId),
+  ]);
+  const pair = judgePair(facts, now);
   if (!pair.ok) return pair;
-  const found = { ok: true as const, event: pair.event, scanner: pair.first, shower: pair.second };
+  const found = { ok: true as const, event: pair.event, scanner: pair.first.person, shower: pair.second.person };
 
-  const existing = await getStampOfPair(db, eventId, showerId, scannerId);
   if (existing !== null) {
     const state = stampState(existing, now);
     if (state === "complete") return refuse("already_stamped");
     if (state === "pending") return { ...found, pending: existing };
   }
 
-  for (const personId of [scannerId, showerId]) {
-    if ((await startedSince(db, personId, now - HOUR_SECONDS)) >= STAMPS_PER_HOUR) return refuse("hour_limit", personId);
-    if ((await startedSince(db, personId, now - DAY_SECONDS)) >= STAMPS_PER_DAY) return refuse("day_limit", personId);
+  for (const member of [pair.first, pair.second]) {
+    if (member.startedLastHour >= STAMPS_PER_HOUR) return refuse("hour_limit", member.person.id);
+    if (member.startedLastDay >= STAMPS_PER_DAY) return refuse("day_limit", member.person.id);
   }
   return { ...found, pending: null };
 }

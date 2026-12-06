@@ -4,12 +4,13 @@ import { BADGE_NAME } from "../../src/brand";
 import { CODE_MAX_AGE_SECONDS, PENDING_STAMP_SECONDS, STAMP_TTL_SECONDS, TICKET_MAX_AGE_SECONDS } from "../../src/config";
 import {
   checkStart,
+  memberRefusal,
+  readMember,
   readStampCode,
   readStampTicket,
   stampCode,
   stampState,
   stampTicket,
-  startedSince,
 } from "../../src/domain/stamps";
 import { currentStep, signCode } from "../../src/lib/codes";
 import type { Stamp } from "../../src/types";
@@ -97,16 +98,46 @@ describe("the code and the ticket of a stamp", () => {
   });
 });
 
-describe("startedSince", () => {
-  it("counts the rows a person is part of on either side, created after the given second", async () => {
+describe("readMember", () => {
+  it("counts the rows a person is part of on either side, in the last hour and in the last day", async () => {
     const { app, ana, bruno, carla, event } = await room();
+    const t0 = app.clock.now;
     await app.addStamp(event.id, ana.person.id, bruno.person.id);
     app.clock.now += 10;
     await app.addStamp(event.id, carla.person.id, ana.person.id, { completed: false });
-    expect(await startedSince(app.db, ana.person.id, app.clock.now - 11)).toBe(2);
-    expect(await startedSince(app.db, ana.person.id, app.clock.now - 10)).toBe(1);
-    expect(await startedSince(app.db, ana.person.id, app.clock.now)).toBe(0);
-    expect(await startedSince(app.db, bruno.person.id, app.clock.now - 11)).toBe(1);
+    const started = async (personId: string, now: number): Promise<Array<number | undefined>> => {
+      const member = await readMember(app.db, event.id, personId, now);
+      return [member?.startedLastHour, member?.startedLastDay];
+    };
+    expect(await started(ana.person.id, t0 + 10)).toEqual([2, 2]);
+    // The hour is the last 3600 seconds, the day the last 86400: a row leaves a window that many seconds after it was created.
+    expect(await started(ana.person.id, t0 + 3599)).toEqual([2, 2]);
+    expect(await started(ana.person.id, t0 + 3600)).toEqual([1, 2]);
+    expect(await started(ana.person.id, t0 + 3610)).toEqual([0, 2]);
+    expect(await started(ana.person.id, t0 + 86399)).toEqual([0, 2]);
+    expect(await started(ana.person.id, t0 + 86400)).toEqual([0, 1]);
+    expect(await started(ana.person.id, t0 + 86410)).toEqual([0, 0]);
+    expect(await started(bruno.person.id, t0 + 10)).toEqual([1, 1]);
+    expect(await started(carla.person.id, t0 + 10)).toEqual([1, 1]);
+  });
+
+  it("tells an active check-in from a removed one and from none, at this event only", async () => {
+    const { app, host, ana, bruno, event } = await room();
+    const other = await app.addEvent(host.person.id, { title: "Other event" });
+    const stranger = await app.addPerson({ name: "Stranger" });
+    await app.addCheckin(other.id, stranger.person.id);
+    await removeCheckin(app, event.id, bruno.person.id);
+    const at = async (personId: string): Promise<unknown> => {
+      const member = await readMember(app.db, event.id, personId, app.clock.now);
+      return member === null ? null : [member.person.id, member.checkin, memberRefusal(member)?.rule ?? null];
+    };
+    expect(await at(ana.person.id)).toEqual([ana.person.id, "active", null]);
+    expect(await at(bruno.person.id)).toEqual([bruno.person.id, "removed", "removed_from_event"]);
+    expect(await at(stranger.person.id)).toEqual([stranger.person.id, "none", "not_checked_in"]);
+    expect(await at("nosuchperson")).toBeNull();
+    // A removed account is under review, whatever its check-in says.
+    await app.db.run("UPDATE people SET removed_at = ? WHERE id = ?", app.clock.now, ana.person.id);
+    expect(await at(ana.person.id)).toEqual([ana.person.id, "active", "under_review"]);
   });
 });
 

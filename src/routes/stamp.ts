@@ -14,7 +14,7 @@ import {
   STAMPS_PER_HOUR,
   TICKET_MAX_AGE_SECONDS,
 } from "../config";
-import { getCountingStamp, getEvent, getPerson } from "../domain/read";
+import { getCountingStamp, getEvent } from "../domain/read";
 import * as stamps from "../domain/stamps";
 import { type BadgeState, badgeState } from "../domain/trust";
 import { matchCode } from "../lib/codes";
@@ -128,7 +128,13 @@ function refusalFor(ctx: Ctx, refusal: stamps.Refusal, eventId?: string | null):
  * them aloud, who has confirmed, my confirm button if I have not, and a quiet way to say no.
  * blocked is the sentence of the rule that keeps this stamp from being confirmed now, if there is one.
  */
-async function pendingView(ctx: Ctx, stamp: Stamp, me: Person, other: Person, blocked: string | null): Promise<SafeHtml> {
+async function pendingView(
+  ctx: Ctx,
+  stamp: Stamp,
+  me: { id: string },
+  other: { name: string },
+  blocked: string | null,
+): Promise<SafeHtml> {
   const match = await matchCode(ctx.env.CODE_SECRET, stamp.id);
   const showed = stamp.a_id === me.id;
   const mineOk = (showed ? stamp.a_ok_at : stamp.b_ok_at) !== null;
@@ -186,17 +192,19 @@ interface StampView {
   fragment: SafeHtml;
 }
 
-/** The stamp as one of its two people sees it now. Null for anyone else, and for a stamp that does not exist. */
+/**
+ * The stamp as one of its two people sees it now. Null for anyone else, and for a stamp that does not exist.
+ * The same number of queries whatever the two people have: three while it is pending, seven once it is complete.
+ */
 async function stampView(ctx: Ctx, stampId: string): Promise<StampView | null> {
   const me = ctx.me;
   if (me === null) return null;
   const stamp = await stamps.getStampOf(ctx.db, stampId, me.id);
   if (stamp === null) return null;
   const now = ctx.now();
-  const [other, event] = await Promise.all([
-    getPerson(ctx.db, stamps.otherOf(stamp, me.id)),
-    getEvent(ctx.db, stamp.event_id),
-  ]);
+  const facts = await stamps.readPair(ctx.db, stamp.event_id, me.id, stamps.otherOf(stamp, me.id), now);
+  const event = facts.event;
+  const other = facts.second?.person ?? null;
   if (other === null || event === null) return null;
 
   const state = stamps.stampState(stamp, now);
@@ -204,7 +212,7 @@ async function stampView(ctx: Ctx, stampId: string): Promise<StampView | null> {
   if (state === "void") {
     fragment = h`<div class="stack"><p class="notice">${RAN_OUT}</p>${linkButton(`/e/${event.id}/code`, "Show my code", "quiet")}</div>`;
   } else if (state === "pending") {
-    const pair = await stamps.checkPair(ctx.db, event.id, me.id, other.id, now);
+    const pair = stamps.judgePair(facts, now);
     fragment = await pendingView(ctx, stamp, me, other, pair.ok ? null : say(pair.refusal, me.id).sentence);
   } else if ((await getCountingStamp(ctx.db, stamp.id, now)) !== null) {
     fragment = completeView(stamp, me, other, event, await badgeState(ctx.db, me, now));
@@ -219,28 +227,31 @@ type CodeView =
   | { ok: true; event: EventRow; fragment: SafeHtml }
   | { ok: false; status: number; sentence: string; event: EventRow | null; /** Has a check-in row at this event. */ member: boolean };
 
-/** What my code page shows for this event: a confirmation to give, a wait, or my code. Or why there is no code. */
+/**
+ * What my code page shows for this event: a confirmation to give, a wait, or my code. Or why there is no code.
+ * This is asked every few seconds by every open code page: three queries, whatever the number of stamps
+ * (the event, me with my check-in, and the pending stamps I showed the code for with their people).
+ */
 async function codeView(ctx: Ctx, eventId: string): Promise<CodeView> {
   const now = ctx.now();
   const event = await getEvent(ctx.db, eventId);
   if (event === null) return { ok: false, ...say({ rule: "no_event" }, null), event: null, member: false };
-  const me = ctx.me;
-  if (me === null) return { ok: false, status: 403, sentence: CHECK_IN_FIRST, event, member: false };
-  const out = (await stamps.memberRefusal(ctx.db, event.id, me)) ?? stamps.eventRefusal(event, now);
-  if (out !== null) {
-    return { ok: false, ...say(out, me.id), event, member: await stamps.hasCheckinRow(ctx.db, event.id, me.id) };
-  }
+  if (ctx.me === null) return { ok: false, status: 403, sentence: CHECK_IN_FIRST, event, member: false };
+  const member = await stamps.readMember(ctx.db, event.id, ctx.me.id, now);
+  if (member === null) return { ok: false, status: 403, sentence: CHECK_IN_FIRST, event, member: false };
+  const me = member.person;
+  const out = stamps.memberRefusal(member) ?? stamps.eventRefusal(event, now);
+  if (out !== null) return { ok: false, ...say(out, me.id), event, member: member.checkin !== "none" };
 
   // A stamp I showed the code for comes before the code: first one I have not confirmed, then one I wait on.
-  let waiting: { stamp: Stamp; other: Person } | null = null;
-  for (const stamp of await stamps.listPendingShownBy(ctx.db, event.id, me.id, now)) {
-    const other = await getPerson(ctx.db, stamp.b_id);
-    // A stamp the other person can no longer confirm does not hold my screen.
-    if (other === null || (await stamps.memberRefusal(ctx.db, event.id, other)) !== null) continue;
-    if (stamp.a_ok_at === null) return { ok: true, event, fragment: await pendingView(ctx, stamp, me, other, null) };
-    waiting ??= { stamp, other };
+  // A stamp the other person can no longer confirm is not in the list: it does not hold my screen.
+  const shown = await stamps.listPendingShownBy(ctx.db, event.id, me.id, now);
+  const toConfirm = shown.find(({ stamp }) => stamp.a_ok_at === null);
+  if (toConfirm !== undefined) {
+    return { ok: true, event, fragment: await pendingView(ctx, toConfirm.stamp, me, toConfirm.other, null) };
   }
-  if (waiting !== null) {
+  const waiting = shown[0];
+  if (waiting !== undefined) {
     const fragment = h`<div class="stack"><p class="notice">Waiting for ${waiting.other.name}.</p>${linkButton(
       `/stamps/${waiting.stamp.id}`,
       "See this stamp",

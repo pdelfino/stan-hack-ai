@@ -47,7 +47,7 @@ function sendLinks(html: string): { sms: string; whatsapp: string; email: string
     expect(found).toHaveLength(1);
     return unescapeAttr(found[0]?.[1] ?? "");
   };
-  return { sms: one("Text message"), whatsapp: one("WhatsApp"), email: one("Email") };
+  return { sms: one("Text"), whatsapp: one("WhatsApp"), email: one("Email") };
 }
 
 /** Checks the fixed prefix of an address, then decodes one of its parameters. */
@@ -440,7 +440,8 @@ describe("GET /me/links", () => {
     expect(paramOf(to.sms, "sms:?&", "body")).toBe(row.forward_note);
     expect(paramOf(to.whatsapp, "https://wa.me/?", "text")).toBe(row.forward_note);
     expect(paramOf(to.email, "mailto:?", "body")).toBe(row.forward_note);
-    for (const label of ["Text message", "WhatsApp", "Email"]) {
+    expect(html).toContain('<p class="small muted">Send it by</p><div class="row">');
+    for (const label of ["Text", "WhatsApp", "Email"]) {
       expect(html).toMatch(new RegExp(`<a class="btn btn-quiet" href="[^"]*" rel="noopener noreferrer">${label}</a>`));
     }
   });
@@ -489,7 +490,8 @@ describe("GET /me/links", () => {
     expect(html).not.toContain("sms:");
     expect(html).not.toContain("wa.me");
     expect(html).not.toContain("mailto:");
-    expect(html).not.toContain(">Text message<");
+    expect(html).not.toContain("Send it by");
+    expect(html).not.toContain(">Text</a>");
   });
 
   it("shows no way to send to a person with no links", async () => {

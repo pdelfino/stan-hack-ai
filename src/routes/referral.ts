@@ -50,7 +50,7 @@ function sendRow(referral: ReferralView): SafeHtml {
   const to = sendAddresses(referral.forward_note, sendSubject(CLAIM, referral.author_name, referral.subject_name));
   const send = (href: string, label: string) =>
     h`<a class="btn btn-quiet" href="${href}" rel="noopener noreferrer">${label}</a>`;
-  return h`<div class="row">${send(to.sms, "Text message")}${send(to.whatsapp, "WhatsApp")}${send(to.email, "Email")}</div>`;
+  return h`<p class="small muted">Send it by</p><div class="row">${send(to.sms, "Text")}${send(to.whatsapp, "WhatsApp")}${send(to.email, "Email")}</div>`;
 }
 
 /** The host name of a stored link, without "www.", or null when there is none or it is not an allowed link. */

@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "thomas",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "thomas",
+      "database_id": "52c08a30-69c8-4321-9eb3-e165c73536d3",
+      "migrations_dir": "migrations"
+    }
+  ]
+  // Secrets, set on the worker and never in this repository:
+  //   CODE_SECRET          the key that signs the codes
+  //   OPENROUTER_API_KEY   optional; without it the note to forward comes from a template
+}

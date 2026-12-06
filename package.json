@@ -1,0 +1,29 @@
+{
+  "name": "thomas",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Thomas: proof that two people met in person, inside a hosted event.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "lint": "biome lint src test eval scripts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "eval": "tsx eval/run.ts",
+    "smoke": "tsx scripts/smoke.ts",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^20.19.43",
+    "@types/sql.js": "^1.16.1",
+    "sql.js": "^1.17.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.86.0"
+  }
+}

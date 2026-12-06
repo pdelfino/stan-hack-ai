@@ -1,5 +1,5 @@
 // The button: POST /link. The only step that writes. One key and one spent ticket, both or neither.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { COOKIE_MAX_AGE_SECONDS, COOKIE_NAME, TICKET_MAX_AGE_SECONDS } from "../../src/config";
 import { signCode } from "../../src/lib/codes";
 import { newSecret, sha256Hex } from "../../src/lib/ids";
@@ -7,7 +7,7 @@ import { OLD_TICKET_LINE, REMOVED_LINE } from "../../src/routes/device";
 import type { SqlValue } from "../../src/types";
 import { esc } from "../../src/ui/html";
 import { cookieFrom, makeApp, TEST_SECRET, type TestApp } from "../helpers/app";
-import { everyRow, personOf, scannedTicket, shownCode, ticketFor } from "./util";
+import { counted, everyRow, personOf, scannedTicket, shownCode, ticketFor } from "./util";
 
 interface KeyRow {
   key_hash: string;
@@ -199,6 +199,70 @@ describe("a link ticket is good for one use", () => {
     expect((await app.request("/link", { form: { ticket: three } })).status).toBe(303);
     expect(await keysOf(app)).toHaveLength(2);
     expect(await spentOf(app)).toHaveLength(2);
+  });
+});
+
+describe("the write is one batch", () => {
+  it("spends the ticket and adds the key in one batch, after one read of the person", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana" });
+    const ticket = await ticketFor(app, ana.cookie);
+    const { res, queries, batches } = await counted(app, "/link", { form: { ticket } });
+    expect(res.status).toBe(303);
+    // No cookie, so no session lookup: the person of the ticket, then the batch.
+    expect(queries).toHaveLength(2);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toHaveLength(2);
+    expect(batches[0]?.[0]).toContain("INSERT INTO spent_tickets");
+    expect(batches[0]?.[1]).toContain("INSERT INTO person_keys");
+  });
+
+  it("a ticket is not used up when its key could not be written", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana" });
+    const first = await ticketFor(app, ana.cookie);
+    app.clock.now += 1;
+    const second = await ticketFor(app, ana.cookie);
+
+    // Both posts are handed the same 32 random bytes: the second key is the first one again, and its insert fails.
+    const real = crypto.getRandomValues.bind(crypto);
+    const spy = vi.spyOn(crypto, "getRandomValues").mockImplementation(((array: Uint8Array<ArrayBuffer>) => {
+      if (array.length !== 32) return real(array);
+      array.fill(7);
+      return array;
+    }) as typeof crypto.getRandomValues);
+    let afterFirst: Record<string, string[]> = {};
+    try {
+      expect((await app.request("/link", { form: { ticket: first } })).status).toBe(303);
+      afterFirst = await everyRow(app);
+      const failed = await app.request("/link", { form: { ticket: second } });
+      expect(failed.status).toBe(400);
+      expect(failed.headers.getSetCookie()).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await everyRow(app)).toEqual(afterFirst);
+    expect(await spentOf(app)).toHaveLength(1);
+    // The second ticket was not spent: it still works.
+    expect((await app.request("/link", { form: { ticket: second } })).status).toBe(303);
+    expect(await keysOf(app)).toHaveLength(2);
+  });
+
+  it("a refused post costs at most two reads and no write", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana" });
+    const bob = await app.addPerson({ name: "Bob" });
+    const ticket = await ticketFor(app, ana.cookie);
+
+    const garbage = await counted(app, "/link", { as: bob.cookie, form: { ticket: "not-a-ticket" } });
+    expect(garbage.res.status).toBe(400);
+    // The session lookup only: a ticket that does not verify never reaches the database.
+    expect(garbage.queries).toHaveLength(1);
+    expect(garbage.batches).toEqual([]);
+
+    const foreign = await counted(app, "/link", { as: bob.cookie, form: { ticket }, headers: { origin: "https://evil.example" } });
+    expect(foreign.res.status).toBe(403);
+    expect(foreign.queries).toEqual([]);
   });
 });
 

@@ -70,6 +70,8 @@ export interface Counted {
   res: Response;
   /** The SQL of every query the request ran, in order. A batch is one entry: its statements joined by ";". */
   queries: string[];
+  /** The statements of each batch the request ran, in order. */
+  batches: string[][];
 }
 
 /** Sends one request and records every query the app ran for it. */
@@ -81,6 +83,7 @@ export async function counted(app: TestApp, path: string, opts: RequestOptions =
   const run = db.run.bind(db);
   const batch = db.batch.bind(db);
   const queries: string[] = [];
+  const batches: string[][] = [];
   db.all = <T>(sql: string, ...params: SqlValue[]) => {
     queries.push(sql);
     return all<T>(sql, ...params);
@@ -95,10 +98,11 @@ export async function counted(app: TestApp, path: string, opts: RequestOptions =
   };
   db.batch = (statements) => {
     queries.push(statements.map((statement) => statement.sql).join(";"));
+    batches.push(statements.map((statement) => statement.sql));
     return batch(statements);
   };
   try {
-    return { res: await app.request(path, opts), queries };
+    return { res: await app.request(path, opts), queries, batches };
   } finally {
     Object.assign(db, saved);
   }

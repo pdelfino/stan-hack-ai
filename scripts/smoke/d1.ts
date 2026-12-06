@@ -29,8 +29,10 @@ export function d1(dir: string, where: Where, sql: string): Record<string, unkno
   const out = run.stdout ?? "";
   const start = out.indexOf("[");
   if (run.status !== 0 || start === -1) {
-    const why = (run.stderr || out).split("\n").filter(Boolean).slice(-2).join(" / ");
-    throw new Error(`wrangler d1 execute exited ${run.status}: ${why.slice(0, 200)}`);
+    // Only the first error line, cut short: never the SQL that was sent.
+    const lines = `${run.stderr ?? ""}\n${out}`.split("\n").map((line) => line.trim()).filter(Boolean);
+    const first = lines.find((line) => /error/i.test(line)) ?? lines[0] ?? "";
+    throw new Error(`wrangler failed (exit ${run.status ?? "none"}): ${first.slice(0, 200)}`);
   }
   const parsed = JSON.parse(out.slice(start)) as { results?: Record<string, unknown>[] }[];
   return parsed.map((statement) => statement.results ?? []);

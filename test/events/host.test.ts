@@ -244,6 +244,88 @@ describe("the host's screen", () => {
   });
 });
 
+describe("the room piece", () => {
+  /** A host and three guests who check in ten seconds apart: Ana, then Bob, then Cy. */
+  async function roomOfFour() {
+    const app = await makeApp();
+    const host = await app.addPerson({ name: "Hana Host", root: true });
+    const event = await app.addEvent(host.person.id);
+    const guests = [];
+    for (const name of ["Ana Souza", "Bob Lee", "Cy Chen"]) {
+      app.clock.now += 10;
+      const guest = await app.addPerson({ name });
+      await app.addCheckin(event.id, guest.person.id);
+      guests.push(guest);
+    }
+    const room = async () => (await app.request(`/e/${event.id}/host/room`, { as: host.cookie })).text();
+    return { app, host, event, guests, room };
+  }
+
+  /** The names of the list's rows, top to bottom. */
+  function listNames(html: string): string[] {
+    return [...html.matchAll(/<li class="row"><span>([^<]+?) <span/g)].map((match) => match[1] ?? "");
+  }
+
+  /** The labels of the map's dots, in the order they are drawn. */
+  function mapLabels(html: string): string[] {
+    return [...html.matchAll(/<text class="map-label"[^>]*>([^<]*)<\/text>/g)].map((match) => match[1] ?? "");
+  }
+
+  it("shows the heading, then the map, then the list", async () => {
+    const { room } = await roomOfFour();
+    const html = await room();
+    const heading = html.indexOf("<h2>");
+    const map = html.indexOf('<svg class="map"');
+    const list = html.indexOf('<ul class="list">');
+    expect(heading).toBeGreaterThanOrEqual(0);
+    expect(map).toBeGreaterThan(heading);
+    expect(list).toBeGreaterThan(map);
+  });
+
+  it("lists the host first, then the guests newest first", async () => {
+    const { room } = await roomOfFour();
+    expect(listNames(await room())).toEqual(["Hana Host", "Cy Chen", "Bob Lee", "Ana Souza"]);
+  });
+
+  it("keeps a removed guest in the list, placed by check-in time, and off the map", async () => {
+    const { app, host, event, guests, room } = await roomOfFour();
+    const bob = guests[1];
+    if (!bob) throw new Error("no Bob");
+    app.clock.now += 10;
+    const res = await app.request(`/e/${event.id}/host/remove`, { as: host.cookie, form: { person: bob.person.id } });
+    expect(res.status).toBe(303);
+    const html = await room();
+    expect(listNames(html)).toEqual(["Hana Host", "Cy Chen", "Bob Lee", "Ana Souza"]);
+    expect(html).toMatch(/<li class="row"><span>Bob Lee <span[^>]*>[^<]*<\/span><\/span><span class="muted small">Removed<\/span><\/li>/);
+    expect(mapLabels(html)).toEqual(["Hana", "Ana", "Cy"]);
+  });
+
+  it("draws the map's dots in order of arrival, so a new arrival does not move the earlier ones", async () => {
+    const { app, event, room } = await roomOfFour();
+    expect(mapLabels(await room())).toEqual(["Hana", "Ana", "Bob", "Cy"]);
+    app.clock.now += 10;
+    const dee = await app.addPerson({ name: "Dee Park" });
+    await app.addCheckin(event.id, dee.person.id);
+    expect(mapLabels(await room())).toEqual(["Hana", "Ana", "Bob", "Cy", "Dee"]);
+  });
+
+  it("gives guests who check in in the same second the same order on every request", async () => {
+    const app = await makeApp();
+    const host = await app.addPerson({ name: "Hana Host", root: true });
+    const event = await app.addEvent(host.person.id);
+    app.clock.now += 10;
+    for (const name of ["Zoe Ray", "Ana Souza", "Max Ito"]) {
+      const guest = await app.addPerson({ name });
+      await app.addCheckin(event.id, guest.person.id);
+    }
+    const first = listNames(await (await app.request(`/e/${event.id}/host/room`, { as: host.cookie })).text());
+    const second = listNames(await (await app.request(`/e/${event.id}/host/room`, { as: host.cookie })).text());
+    expect(first[0]).toBe("Hana Host");
+    expect(first).toHaveLength(4);
+    expect(second).toEqual(first);
+  });
+});
+
 describe("removing a person", () => {
   it("sets removed_at, takes them off the map and the count, and they stay removed", async () => {
     const app = await makeApp();

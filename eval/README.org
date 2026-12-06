@@ -78,7 +78,7 @@ Read it this way: with 1 or 2 stamps into the room, almost every fake group sits
 An account is flagged when it has at least one stamp, is not a root, and either:
 
 - has no chain of stamps to any host ("No chain of stamps links this account to any host."), or
-- has a score below *half of the median score* of the accounts with stamps that are not roots ("Almost no trust reaches this account from a host: its stamps stay inside a small group.").
+- has a score below *half of the median score* of the accounts with stamps that are not roots ("Little trust reaches this account from a host: the chains of stamps that lead to it are few or long.").
 
 Nothing at all is flagged when fewer than 10 accounts have stamps: too small to judge. An account with no stamps is never flagged; it has nothing to judge.
 

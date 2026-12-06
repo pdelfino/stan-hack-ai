@@ -16,7 +16,7 @@ test:
 eval:
 	npx tsx eval/run.ts
 
-# One whole pass through a running app: BASE_URL=https://... make smoke
+# One whole pass through a running app, then a cleanup of its rows in SMOKE_DB (unset: local for 127.0.0.1 and localhost, remote otherwise): BASE_URL=https://... SMOKE_DB=remote make smoke
 smoke:
 	npx tsx scripts/smoke.ts
 

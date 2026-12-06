@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { build, measure } from "../../eval/harness";
 import { drawLab, LAB_MODULE_PATH, labModule } from "../../scripts/lab-picture";
-import { LAB_NUMBERS, LAB_SVG } from "../../src/ui/lab-picture";
+import { LAB_MARKS, LAB_NUMBERS, LAB_SVG } from "../../src/ui/lab-picture";
 import { makeApp } from "../helpers/app";
 
 const lab = drawLab();
@@ -49,7 +49,46 @@ describe("the stored picture", () => {
     const threads = graph.edges.filter(([a, b]) => fake(a) !== fake(b)).length;
     const d = /<path d="([^"]*)" fill="none" stroke="#c0341d"/.exec(LAB_SVG)?.[1] ?? "";
     expect(d.split("M").length - 1).toBe(threads);
-    expect(threads).toBeGreaterThanOrEqual(LAB_NUMBERS.groups);
+  });
+
+  it("ties each planted group to the room by one or two stamps, as the page says", () => {
+    const perGroup = new Map<string, number>();
+    for (const [a, b] of build(null).graph.edges) {
+      const inside = [a, b].filter((id) => id.startsWith("fake"));
+      if (inside.length !== 1) continue;
+      const group = inside[0]!.split("x")[0]!;
+      perGroup.set(group, (perGroup.get(group) ?? 0) + 1);
+    }
+    expect(perGroup.size).toBe(LAB_NUMBERS.groups);
+    for (const count of perGroup.values()) {
+      expect(count).toBeGreaterThanOrEqual(1);
+      expect(count).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("holds only dots and lines, and the legend's marks are drawn like the picture's", () => {
+    expect(LAB_SVG).not.toMatch(/<text|<rect/);
+    const attrs = (kind: string): string => {
+      const group = new RegExp(`<g ([^>]*)><circle data-k="${kind}"`).exec(LAB_SVG);
+      return group?.[1] ?? "missing";
+    };
+    expect(LAB_MARKS.host).toContain(attrs("host"));
+    expect(LAB_MARKS.dot).toContain(attrs("dot"));
+    expect(LAB_MARKS.ring).toContain(attrs("ring"));
+    const thread = /<path d="[^"]*" (fill="none" stroke="#c0341d"[^/]*)\/>/.exec(LAB_SVG)?.[1] ?? "missing";
+    expect(LAB_MARKS.thread).toContain(thread);
+    for (const m of Object.values(LAB_MARKS)) {
+      expect(m).toMatch(/^<svg [^>]*aria-hidden="true">/);
+      expect(m).not.toMatch(/style/i);
+    }
+  });
+
+  it("names its counts in the label for a reader who cannot see it", () => {
+    const label = / aria-label="([^"]+)"/.exec(LAB_SVG)?.[1] ?? "";
+    expect(label).toContain(`${LAB_NUMBERS.groups} planted groups`);
+    expect(label).toContain(`${LAB_NUMBERS.hosts} events`);
+    expect(label).toContain(`${LAB_NUMBERS.flagged} accounts are hollow rings`);
+    expect(label).toContain(`${LAB_NUMBERS.plantedNotFlagged} planted fake accounts are not flagged`);
   });
 
   it("is at most 200 KB, with coordinates of at most one decimal and no style attribute", () => {
@@ -75,8 +114,24 @@ describe("GET /lab", () => {
     const html = await res.text();
     expect(html).toContain("This room is made up.");
     expect(html).toContain("made up");
-    for (const value of Object.values(LAB_NUMBERS)) expect(html).toContain(`${value} `);
+    const n = LAB_NUMBERS;
+    const lines = [
+      `${n.accounts} accounts in the made-up room, with ${n.stamps} stamps between them.`,
+      `${n.hosts} hosts, where trust starts, and ${n.attendees} honest attendees around them.`,
+      `${n.planted} planted fake accounts, in ${n.groups} groups.`,
+      `${n.flagged} accounts flagged for review. ${n.plantedFlagged} of them are planted fake accounts.`,
+      `${n.plantedNotFlagged} planted fake accounts not flagged`,
+      `${n.honestFlagged} honest accounts flagged for review.`,
+    ];
+    for (const line of lines) expect(html).toContain(`<li>${line}`);
+    expect(n.plantedNotFlagged).toBe(n.planted - n.plantedFlagged);
+    // The line of the missed accounts comes right after the line of the flagged ones.
+    expect(html.indexOf(lines[4]!)).toBeGreaterThan(html.indexOf(lines[3]!));
+    expect(html.indexOf(lines[4]!)).toBeLessThan(html.indexOf(lines[5]!));
     expect(html).toContain(LAB_SVG);
+    for (const m of Object.values(LAB_MARKS)) expect(html).toContain(m);
+    expect(html).toContain("Each knot at the rim is a planted group of fake accounts.");
+    expect(html).toContain('class="two-col"');
     expect(marks(html).length).toBe(LAB_NUMBERS.accounts);
     expect(html).toContain('href="/about"');
     expect(html).toContain("flagged for review");

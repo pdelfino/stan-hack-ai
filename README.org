@@ -1,11 +1,103 @@
-#+TITLE: stan-hack-ai
+#+TITLE: Thomas
 
-A project for HackAI Toronto, the hackathon hosted by Stan at its Toronto office from 2026-DECEMBER-04 to 2026-DECEMBER-06. Hacking started at 00:00 on Saturday 2026-DECEMBER-05; this repo was created that morning.
+/Seeing is believing./
 
-Theme: "Make a software or tool that enables you to reach people through those you already know."
+Thomas records one thing: that two people met in person, at an event with a host. A person confirmed by two different people gets the badge M.E.T. (Met, at an Event, by Two). After a meeting, each person gets a link to send to friends. That is how a creator reaches new people through the people she already met.
 
-* Status
-No code yet. The idea is not picked: three options, one recommended, are on issue #1; the candidates are in [[file:docs/hackathon/ideas.org][ideas.org]].
+- Try it: https://thomas.pdelfino.workers.dev
+- The detector at work, on a made-up room: https://thomas.pdelfino.workers.dev/lab
+- What a stamp says, and what it does not: https://thomas.pdelfino.workers.dev/about
+- The plan and the log of the build: [[https://github.com/pdelfino/stan-hack-ai/issues/1][issue #1]]
+
+Built at HackAI Toronto, hosted by Stan, on 2026-DECEMBER-05 and 06, by Pedro Delfino with Claude Code. Every line was written after the start of the hackathon.
+
+[[file:docs/screens/host-screen.png]]
+
+/The host's screen: the code for the door, who checked in, and the room as dots and lines./
+
+[[file:docs/screens/phones.png]]
+
+/On the phones. The people and the event in these pictures are made up./
+
+* Why
+In October 2026 comedians found their jokes retold, joke for joke, by accounts with generated faces ([[https://www.chortle.co.uk/about/2026/10/08/61797/ai][Chortle, 2026-OCTOBER-08]]). Followers can be bought. Faces and voices can be generated. A meeting in a room cannot. A creator who hosts events has a kind of proof that no fake account can copy, and today nothing records it.
+
+The brief: "Make a software or tool that enables you to reach people through those you already know." The opening slide gave three steps.
+
+| The slide | In Thomas |
+|-----------+-----------|
+| Pick who you want to reach | A person's page |
+| See who can introduce you | "2 people you have met also met her", with their names |
+| Get things to talk about | What they wrote about the meeting, and their link |
+
+* How it works
+1. A host opens an event. The host's screen shows a code that changes every 15 seconds.
+2. You scan it with your phone's camera and type your name. This is the door.
+3. You meet someone. One of you shows a code, the other scans it. Both screens show the same four characters. One of you reads them aloud and both confirm. That is a stamp. It lasts one year.
+4. Once two different people have confirmed you (the host at the door counts as one), your page says M.E.T.
+5. After a stamp you may write one sentence about the meeting. You get a link for your friends: who you met, where, when, your sentence, and then the other person's own page. A model drafts the note to forward; code checks the draft before you see it. One tap sends it by text, WhatsApp or email.
+6. A detector follows trust from hosts along stamps. A group of accounts that mostly stamp each other gets almost none, and the host is told.
+
+* What a stamp says, and what it does not
+It says: two accounts were at the same hosted event, one scanned the other's code within 30 seconds, both saw the same four characters, and both confirmed.
+
+It does not say:
+- that a person is honest, or who they claim to be. It says they were met;
+- that there is one account per person. The host at the door is that check: one body, one account;
+- that nobody cheated. Someone inside the event can still pass a code to a person outside. The code read aloud and the host make that harder, not impossible.
+
+An account lives in a browser. A second device joins it by scanning a code that the first one shows for 30 seconds. There is no password and no recovery yet.
+
+What is stored: a name, an optional link, and who confirmed whom at which event. No photo, no audio, no location, no contact list.
+
+* The numbers
+=make eval= builds a made-up graph and plants fake groups in it: 200 honest attendees and 5 hosts at 5 events, and 20 fake groups (166 fake accounts) that stamp each other and reach the honest part through 1 or 2 stamps each. The generator is seeded, so the numbers repeat.
+
+| Case | Fake accounts ranked below every honest attendee | Fake accounts flagged | Honest accounts flagged |
+|------+--------------------------------------------------+-----------------------+-------------------------|
+| 1 or 2 attack stamps per group (the gate) | 97.0% | 156 of 166 | 0 |
+| 4 attack stamps per group | 85.5% | 109 of 166 | 0 |
+| 8 attack stamps per group | 55.4% | 30 of 166 | 0 |
+
+The gate is 80% and at most 10 honest accounts flagged. The last two rows show where the method weakens: a fake group that gets many honest attendees to stamp it looks honest. More in [[file:eval/README.org][eval/README.org]], and as a picture at =/lab=.
+
+The method is SybilRank (Cao and others, NSDI 2012), with one change found during the build: the walk keeps the average of its last two rounds, because in a room where the host stamped everyone the plain walk left every other account at zero.
+
+* How it is built
+One Cloudflare Worker in TypeScript, with a D1 database (SQLite). One runtime dependency, for drawing QR codes.
+
+| Part | Choice |
+|------+--------|
+| Pages | Rendered on the server. One stylesheet, one small script that refreshes the live parts of a page. No framework |
+| Codes on a screen | Signed with HMAC-SHA256, changed every 15 seconds, refused after 30 |
+| An account | A random key in a cookie of one browser. The database keeps only its SHA-256 |
+| Text typed by a person | Reaches a page only through one template that escapes everything |
+| The browser's rules | A Content-Security-Policy with no inline style and no inline script |
+| The note to forward | Drafted by a model through OpenRouter and checked by code. A fixed sentence replaces it when the model fails, when its answer was cut, or when the draft says less than that sentence |
+| The detector | Pure functions, no model. =make eval= fails the build under its bar |
+| Tests | 1,065 tests in Node against an in-memory SQLite, through the app's real entry point |
+
+#+begin_src sh
+npm ci
+make ci      # lint, types, tests
+make eval    # the detector against planted fake groups
+make dev     # the app on this computer, with a local database
+#+end_src
+
+=src/routes.ts= lists every address of the app. =CLAUDE.md= holds the rules of the repository.
+
+* How the build was run
+The code was written by Claude Code agents, and the method is part of the entry. One lead agent wrote the plan in [[https://github.com/pdelfino/stan-hack-ai/issues/1][issue #1]] and the shared parts (the data shape, the list of addresses). Each part of the app was then built by a separate agent in its own copy of the repository. No part was merged before a second agent, which had not written it and could not edit it, tried to break it and answered pass or fail. The reviews found real faults, and each is in the log with its fix: a note filter that look-alike letters could pass, a door ticket that a script could use twice, pages that asked the database one question per row, a form reader that passed its tests and broke the next request in the real runtime, and one wrong instruction from the lead itself (a host's button that reached other hosts' rooms). One fault got past every review and every test: on the public link the note for a friend came out cut after a few words, because the model's thinking used up the room for its answer. Walking the live app in real browsers found it.
+
+* Limits
+- The host is trusted. A host who lets one person check in five times is not stopped by the app. The room's list on the host's screen is there for that.
+- The detector needs a room: under 10 accounts with stamps it says nothing.
+- A fake group that gets many honest attendees to stamp it looks honest (the numbers above).
+- An account lives in the browsers it was linked on. There is no list of them and no way to remove one yet, and when all of them are cleared the account is lost.
+- The link back from a creator's own site is checked only on sites that show the page without a sign-in.
+
+* Shaped like, not built on
+The design is shaped like the Linux Foundation's First Person credentials: trust comes from people who met, not from a document or a scan of a face. The code is ours. Thomas does not use their software and does not claim to work with it.
 
 * Hackathon context
 | File | What |
@@ -13,13 +105,7 @@ No code yet. The idea is not picked: three options, one recommended, are on issu
 | [[file:docs/hackathon/brief.org][docs/hackathon/brief.org]] | Theme, judging, schedule, prizes, submission, constraints, on one page |
 | [[file:docs/hackathon/rules.org][docs/hackathon/rules.org]] | The Official Rules from Devpost, word for word |
 | [[file:docs/hackathon/organizer-emails.org][docs/hackathon/organizer-emails.org]] | What the organizers said by email, in order |
-| [[file:docs/hackathon/opening-ceremony.org][docs/hackathon/opening-ceremony.org]] | What the opening ceremony slides said: the sharper theme, the earlier deadline, the credits |
+| [[file:docs/hackathon/opening-ceremony.org][docs/hackathon/opening-ceremony.org]] | What the opening ceremony slides said |
 | [[file:docs/hackathon/ideas.org][docs/hackathon/ideas.org]] | Ideas considered before the start |
 
-* Due Sunday 2026-DECEMBER-06, 16:00 Eastern
-The opening ceremony slide moved the deadline one hour earlier than the 17:00 in the Devpost rules.
-- [ ] Project name and short description on Devpost
-- [ ] Horizontal video, 2 minutes at most
-- [ ] This repo made public
-- [ ] "Built with" lists the stack and every tool
-- [ ] Build-In-Public final post up before judging starts at 16:30 (optional track)
+Built with: TypeScript, Cloudflare Workers, Cloudflare D1, Wrangler, qrcode-generator, Vitest, sql.js, Biome, tsx, OpenRouter (Claude Sonnet 5.5 for the note), Claude Code (Claude Fable 5.2 and Claude Opus 5.5 as the agents), GitHub.

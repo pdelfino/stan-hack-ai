@@ -5,6 +5,7 @@ import { getAnyCheckin, LINK_RULE, listMetHere, listPendingHere, recordCheckin }
 import { getEvent, isEventOpen } from "../domain/read";
 import { signCode, verifyCode } from "../lib/codes";
 import { errorPage, readForm, redirect, respondHtml } from "../lib/http";
+import { newId } from "../lib/ids";
 import { createPerson } from "../lib/session";
 import { cleanLink, cleanName } from "../lib/validate";
 import type { Ctx, EventRow, Handler } from "../types";
@@ -15,11 +16,41 @@ export const OLD_CODE_LINE = "This code is old or not a check-in code. Scan the 
 export const CLOSED_EVENT_LINE = "This event is closed. No one can check in now.";
 export const REMOVED_LINE = "The host removed this account from this event.";
 export const OLD_TICKET_LINE = "This check-in took too long. Scan the host's screen again.";
+export const NOT_OPEN_LINE = "This event has not opened yet.";
+export const STALE_PAGE_LINE = "This page is too old. Scan the code at the door again.";
+
+/**
+ * The door cookie ties a check-in ticket to the browser that scanned the code.
+ * A good scan sets a random nonce in it and signs the same nonce into the ticket (as its person part).
+ * POST /c accepts the ticket only with that cookie, and clears it after a check-in: one scan, at most one check-in.
+ */
+export const DOOR_COOKIE = "thomas_door";
+const NONCE_SHAPE = /^[a-z2-7]{12}$/;
+
+function doorCookie(value: string, maxAge: number, origin: string): string {
+  const secure = origin.toLowerCase().startsWith("https://") ? "; Secure" : "";
+  return `${DOOR_COOKIE}=${value}; Path=/c; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`;
+}
+
+/** The nonce in the door cookie of a request, or null. */
+function doorNonce(req: Request): string | null {
+  const header = req.headers.get("cookie");
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const at = part.indexOf("=");
+    if (at === -1 || part.slice(0, at).trim() !== DOOR_COOKIE) continue;
+    const value = part.slice(at + 1).trim();
+    if (NONCE_SHAPE.test(value)) return value;
+  }
+  return null;
+}
+
 export const HOW_TO_CHECK_IN = "To check in, scan the code on the host's screen with your phone's camera.";
 
-/** The refusal for an event that is missing or closed, or null when check-ins are open. */
+/** The refusal for an event that is missing, not open yet or closed, or null when check-ins are open. */
 function closedRefusal(event: EventRow | null, now: number): Response | null {
   if (event === null) return errorPage(404, "There is no such event.");
+  if (now < event.opens_at) return errorPage(409, NOT_OPEN_LINE);
   if (!isEventOpen(event, now)) return errorPage(409, CLOSED_EVENT_LINE);
   return null;
 }
@@ -66,6 +97,7 @@ ${formPost("/c", fields, label)}</div>`;
  * A fresh "checkin" code (CODE_MAX_AGE_SECONDS) for an open event: a form that carries a "checkin_ticket"
  * (name and optional link when there is no session; one button "Check in as <name>" when there is one).
  * Anything else: a page that says the code is old or the event is closed, and to scan the screen again.
+ * A good scan sets the door cookie (a random nonce, signed into the ticket). Nothing is written to the database.
  */
 export const checkinLanding: Handler = async (_req, ctx, params) => {
   const now = ctx.now();
@@ -80,8 +112,11 @@ export const checkinLanding: Handler = async (_req, ctx, params) => {
   if (closed !== null || event === null) return closed ?? errorPage(404, "There is no such event.");
   const refused = await personRefusal(ctx, event.id);
   if (refused !== null) return refused;
-  const ticket = await signCode(ctx.env.CODE_SECRET, { kind: "checkin_ticket", eventId: event.id, personId: "", iat: now });
-  return respondHtml(layout({ title: event.title, body: checkinForm(ctx, event, ticket, {}), me: ctx.me }));
+  const nonce = newId();
+  const ticket = await signCode(ctx.env.CODE_SECRET, { kind: "checkin_ticket", eventId: event.id, personId: nonce, iat: now });
+  const res = respondHtml(layout({ title: event.title, body: checkinForm(ctx, event, ticket, {}), me: ctx.me }));
+  res.headers.append("set-cookie", doorCookie(nonce, TICKET_MAX_AGE_SECONDS, ctx.origin));
+  return res;
 };
 
 /**
@@ -89,6 +124,8 @@ export const checkinLanding: Handler = async (_req, ctx, params) => {
  * Verifies the ticket (TICKET_MAX_AGE_SECONDS) and that the event is open. Creates the person when there is no session.
  * Records the check-in once: a second time changes nothing, and a check-in the host removed stays removed.
  * Redirects to /e/:event (with the cookie for a new person).
+ * The ticket counts only from the browser that scanned: the door cookie must hold the nonce signed into it.
+ * After a check-in the door cookie is cleared.
  */
 export const checkinSubmit: Handler = async (req, ctx) => {
   const now = ctx.now();
@@ -100,6 +137,7 @@ export const checkinSubmit: Handler = async (req, ctx) => {
     maxAgeSeconds: TICKET_MAX_AGE_SECONDS,
   });
   if (!claims.ok) return errorPage(400, OLD_TICKET_LINE);
+  if (claims.personId === "" || doorNonce(req) !== claims.personId) return errorPage(400, STALE_PAGE_LINE);
   const event = await getEvent(ctx.db, claims.eventId);
   const closed = closedRefusal(event, now);
   if (closed !== null || event === null) return closed ?? errorPage(404, "There is no such event.");
@@ -108,7 +146,7 @@ export const checkinSubmit: Handler = async (req, ctx) => {
 
   if (ctx.me !== null) {
     await recordCheckin(ctx.db, event.id, ctx.me.id, now);
-    return redirect(`/e/${event.id}`);
+    return clearDoor(redirect(`/e/${event.id}`), ctx);
   }
 
   const name = cleanName(form.name);
@@ -127,8 +165,14 @@ export const checkinSubmit: Handler = async (req, ctx) => {
   }
   const { person, setCookie } = await createPerson(ctx, { name, publicUrl: link });
   await recordCheckin(ctx.db, event.id, person.id, now);
-  return redirect(`/e/${event.id}`, setCookie);
+  return clearDoor(redirect(`/e/${event.id}`, setCookie), ctx);
 };
+
+/** Clears the door cookie on a response: the ticket it backed is spent. */
+function clearDoor(res: Response, ctx: Ctx): Response {
+  res.headers.append("set-cookie", doorCookie("", 0, ctx.origin));
+  return res;
+}
 
 /**
  * GET /e/:event

@@ -1,4 +1,5 @@
 // Small helpers for the events tests.
+import { COOKIE_NAME } from "../../src/config";
 import { TEST_ORIGIN, type TestApp } from "../helpers/app";
 
 /** The number of rows of every table: a snapshot to prove a request wrote nothing. */
@@ -32,6 +33,36 @@ export async function hostWithEvent(app: TestApp) {
   const event = await app.addEvent(host.person.id);
   const fragment = await (await app.request(`/e/${event.id}/host/code`, { as: host.cookie })).text();
   return { host, event, code: checkinCodeFrom(fragment) };
+}
+
+/**
+ * One browser: it keeps the cookies the app sets (the session and the door cookie) and sends them back,
+ * the way a phone does. Max-Age=0 deletes a cookie.
+ */
+export function browser(app: TestApp, sessionCookie?: string) {
+  const jar = new Map<string, string>();
+  if (sessionCookie !== undefined) jar.set(COOKIE_NAME, sessionCookie);
+  async function send(path: string, form?: Record<string, string>): Promise<Response> {
+    const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+    const res = await app.request(path, { form, headers: cookie ? { cookie } : {} });
+    for (const line of res.headers.getSetCookie()) {
+      const [pair = "", ...attributes] = line.split(";");
+      const at = pair.indexOf("=");
+      const name = pair.slice(0, at).trim();
+      if (attributes.some((attribute) => attribute.trim() === "Max-Age=0")) jar.delete(name);
+      else jar.set(name, pair.slice(at + 1).trim());
+    }
+    return res;
+  }
+  return {
+    jar,
+    get: (path: string) => send(path),
+    post: (path: string, form: Record<string, string>) => send(path, form),
+    /** Scans a check-in code and returns the ticket of the form. */
+    async scan(code: string): Promise<string> {
+      return ticketFrom(await (await send(`/c/${code}`)).text());
+    },
+  };
 }
 
 export async function checkinRow(app: TestApp, eventId: string, personId: string) {

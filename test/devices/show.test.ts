@@ -34,7 +34,7 @@ describe("GET /me/device", () => {
       expect(html).toContain(esc(ACCOUNT_ELSEWHERE));
       expect(html).not.toContain("/link/");
       expect(html).not.toContain("data-poll");
-      expect(html).not.toContain("<svg");
+      expect(html).not.toContain('class="qr');
     }
   });
 
@@ -114,7 +114,7 @@ describe("GET /me/device/live", () => {
       expect(res.status).toBe(403);
       const html = await res.text();
       expect(html).not.toContain("/link/");
-      expect(html).not.toContain("<svg");
+      expect(html).not.toContain('class="qr');
     }
   });
 

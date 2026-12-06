@@ -22,6 +22,7 @@ import { isUniqueViolation } from "../lib/db";
 import { errorPage, readForm, redirect, respondHtml } from "../lib/http";
 import { newId } from "../lib/ids";
 import { cleanLink, cleanNote } from "../lib/validate";
+import { isPersonVisit } from "../lib/visit";
 import { h, type SafeHtml } from "../ui/html";
 import { field, formPost, formatDate, hidden, layout, linkButton } from "../ui/layout";
 import type { Ctx, Handler, Person, Referral } from "../types";
@@ -250,14 +251,15 @@ export const createReferral: Handler = async (req, ctx) => {
  * Who vouches and how: "<author> and <subject> met in person", the event, the city, the date, the author's sentence,
  * then the offer: the subject's public link as a button that goes to /r/:slug/go. Without a public link: the subject's page.
  * If the stamp no longer counts, the page says so and shows no offer. Records one "open" visit,
- * except when the viewer is the author or the subject.
+ * except when the viewer is the author or the subject, or the fetch is not a person's visit (a preview fetcher,
+ * a crawler, a prefetch: see isPersonVisit). The page is served the same either way.
  */
 export const referralPage: Handler = async (req, ctx, params) => {
   const now = ctx.now();
   const referral = await getReferralView(ctx.db, params.slug ?? "", now);
   if (!referral) return errorPage(404, "This link does not exist.");
 
-  if (req.method === "GET") await recordVisit(ctx.db, referral, "open", ctx.me?.id ?? null, newId(), now);
+  if (req.method === "GET" && isPersonVisit(req)) await recordVisit(ctx.db, referral, "open", ctx.me?.id ?? null, newId(), now);
 
   const author = referral.author_name;
   const subject = referral.subject_name;
@@ -276,7 +278,8 @@ export const referralPage: Handler = async (req, ctx, params) => {
 
 /**
  * GET /r/:slug/go
- * Records one "click_offer" visit (not for the author or the subject) and redirects (302) to the subject's
+ * Records one "click_offer" visit (not for the author or the subject, and not when the fetch is not a person's
+ * visit: see isPersonVisit) and redirects (302) to the subject's
  * public_url, or to /p/<slug> when there is none. Only ever redirects to the stored link of that person, whatever
  * the query string says. When the stamp no longer counts there is no offer: it goes to /p/<slug> and records nothing.
  */
@@ -287,6 +290,6 @@ export const offerClick: Handler = async (req, ctx, params) => {
   const counts = referral.counts === 1;
   const stored = cleanLink(referral.subject_public_url ?? undefined);
   const location = counts && stored ? stored : `/p/${encodeURIComponent(referral.subject_slug)}`;
-  if (counts && req.method === "GET") await recordVisit(ctx.db, referral, "click_offer", ctx.me?.id ?? null, newId(), now);
+  if (counts && req.method === "GET" && isPersonVisit(req)) await recordVisit(ctx.db, referral, "click_offer", ctx.me?.id ?? null, newId(), now);
   return new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
 };

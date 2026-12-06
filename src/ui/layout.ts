@@ -1,7 +1,57 @@
-// CONTRACT STUB. Slice: foundation.
 // The look of every page. Slices compose these helpers and never write their own CSS or JavaScript.
+//
+// WHAT A PAGE MAY USE. Read this block; you do not need the rest of the file.
+//
+// The Content-Security-Policy forbids a style attribute, a <style> block and an inline <script>.
+// So every page is made of the helpers and the classes below, written with the h template (src/ui/html.ts).
+//
+// Helpers (each returns SafeHtml; each escapes the text it is given):
+//   layout({ title, body, wide?, me? })     The whole document. Pass me: ctx.me to show the navigation. wide: the host's screen.
+//   badge(state, detail?)                   "met": the stamp. "pending": a dashed mark that says "Not yet". "review": "Under review".
+//                                           detail is one short line beside it ("1 of 2"). Only "met" writes BADGE_NAME.
+//   poll(url, everySeconds, initial)        A region the browser refreshes from url (a fragment made with respondHtml).
+//                                           It is not replaced while the fragment is the same, or while a field or button in it has the focus.
+//   postButton(action, label, fields?, kind?)   A form with hidden fields and one button. kind: "primary" (default), "quiet", "danger".
+//   linkButton(href, label, kind?)          A link that looks like a button. kind: "primary" (default), "quiet".
+//   formPost(action, body, submitLabel, kind?)  A <form method="post"> around body (fields), with one submit button.
+//   field(label, name, opts?)               A label with a text input. opts: value, placeholder, required, maxLength, type, hint,
+//                                           and min, max (numbers), multiline (a textarea), autocomplete.
+//                                           type "url" shows the phone's link keyboard and still accepts "instagram.com/ana".
+//   hidden(name, value)                     A hidden input, for a ticket inside formPost.
+//   qrBlock(qr, caption)                    A QR code (qrSvg from src/ui/qr.ts) on a white card, with one line under it.
+//   roomMap(nodes, edges)                   The map of a room as SVG: one dot per person, one line per pair. A root is drawn in red.
+//   formatDate(seconds), formatTime(seconds)    "6 December 2026" and "19:42", Toronto time. Plain strings: put them in h.
+//   An href or action must be a path of this app ("/e/abc") or an http(s) URL. Anything else becomes "#".
+//
+// Classes:
+//   .stack        Children one under the other with even space. Add "tight" for less space, "loose" for more.
+//   .two-col      Two columns from 900px up, one under the other below: the QR on the left, the room on the right. For the host's screen.
+//   .card         A bordered sheet with padding, for one group of things.
+//   .list         A <ul> without bullets, a line between its items.
+//   .row          One line: text on the left, a small button on the right. Use it on a <li> of .list or on a <div>.
+//   .big          One short line in large serif type ("You are in.").
+//   .muted        Secondary text, in the lighter ink.
+//   .small        Smaller text. Often with .muted.
+//   .code         The four characters two people read aloud: very large, monospace, widely spaced, centred.
+//   .copy         A box whose whole text is selected with one tap, for a note or a link to copy.
+//   .notice       A boxed line that tells the person something.
+//   .error        A boxed line that says something went wrong. The only red besides the stamp, a danger button and the focus ring.
+//   .map          An <svg> map of the room, if you draw one by hand instead of roomMap. Use a viewBox of about 480 by 300.
+//   .map-edge     A <line> between two people who met.
+//   .map-node     A <circle> for a person (r of about 7).
+//   .map-root     Added to .map-node for a host: drawn in the stamp red.
+//   .map-label    A <text> with a name (11 units tall).
+//   Headings are plain <h1>, <h2>, <h3>. Text is plain <p>. Do not invent a class: one that is not listed here does nothing.
+//
+// A page, as an example:
+//   const body = h`<div class="stack"><h1>${event.title}</h1><p class="muted">${formatDate(event.opens_at)}</p>
+//     ${formPost("/c", h`${hidden("ticket", ticket)}${field("Your name", "name", { required: true, maxLength: NAME_MAX })}`, "Check in")}</div>`;
+//   return respondHtml(layout({ title: event.title, body, me: ctx.me }));
+
+import { APP_NAME, BADGE_NAME, CLAIM } from "../brand";
 import type { Person } from "../types";
-import type { SafeHtml } from "./html";
+import { APP_CSS_PATH, APP_JS_PATH } from "./assets";
+import { h, raw, type SafeHtml } from "./html";
 
 export interface PageOptions {
   /** Shown in the tab as "<title> · <APP_NAME>". */
@@ -13,12 +63,80 @@ export interface PageOptions {
   me?: Person | null;
 }
 
+export type ButtonKind = "primary" | "quiet" | "danger";
+
+export interface FieldOptions {
+  value?: string;
+  placeholder?: string;
+  required?: boolean;
+  maxLength?: number;
+  /** "text" by default. "url" keeps a text input (so "instagram.com/ana" is accepted) with the phone's link keyboard. */
+  type?: string;
+  /** One line under the input. */
+  hint?: string;
+  /** For type "number". */
+  min?: number;
+  max?: number;
+  /** A textarea of a few lines instead of an input. */
+  multiline?: boolean;
+  /** The autocomplete attribute, such as "name" or "off". */
+  autocomplete?: string;
+}
+
+export interface MapNode {
+  id: string;
+  /** The person's name. Escaped here. */
+  label: string;
+  /** A host: drawn in the stamp red, and in the middle when there is exactly one. */
+  root?: boolean;
+}
+
+/** The mark in the browser tab: the stamp's frame with the first letter of the name. */
+const ICON = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#f5f0e6"/>' +
+    '<g transform="rotate(-6 32 32)" fill="none" stroke="#c0341d"><rect x="9" y="9" width="46" height="46" rx="6" stroke-width="3"/>' +
+    '<rect x="14.5" y="14.5" width="35" height="35" rx="3" stroke-width="1.5"/></g>' +
+    `<text x="32" y="43" text-anchor="middle" font-family="Georgia, serif" font-size="30" font-weight="700" fill="#c0341d">${APP_NAME.slice(0, 1)}</text></svg>`,
+)}`;
+
+/** A path of this app or an http(s) URL, as it is. Anything else (javascript:, data:, "//host") becomes "#". */
+function safeUrl(url: string): string {
+  if (/^\/(?![/\\])/.test(url) || /^https?:\/\//i.test(url)) return url;
+  return "#";
+}
+
+function buttonClass(kind: ButtonKind | undefined): string {
+  if (kind === "quiet") return "btn btn-quiet";
+  if (kind === "danger") return "btn btn-danger";
+  return "btn";
+}
+
 /**
  * The whole document: doctype, <html lang="en">, head (title, viewport, /app.css, /app.js with defer),
  * a header with the app name linking to /, the body, and a footer with the claim and a link to /about.
  */
-export function layout(_opts: PageOptions): SafeHtml {
-  throw new Error("not built yet: foundation slice");
+export function layout(opts: PageOptions): SafeHtml {
+  const nav = opts.me
+    ? h`<nav class="nav" aria-label="Your pages"><a href="/me">Me</a><a href="/me/links">My links</a></nav>`
+    : null;
+  return h`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f0e6">
+<title>${opts.title} · ${APP_NAME}</title>
+<link rel="icon" href="${ICON}">
+<link rel="stylesheet" href="${APP_CSS_PATH}">
+<script src="${APP_JS_PATH}" defer></script>
+</head>
+<body${opts.wide ? raw(' class="wide"') : null}>
+<header class="top"><div class="top-in"><a class="brand" href="/">${APP_NAME}</a>${nav}</div></header>
+<main class="page">${opts.body}</main>
+<footer class="foot"><div class="foot-in"><p>${APP_NAME} says one thing about a person: ${CLAIM}. <a href="/about">What that says, and what it does not</a></p></div></footer>
+</body>
+</html>
+`;
 }
 
 /**
@@ -27,9 +145,14 @@ export function layout(_opts: PageOptions): SafeHtml {
  *   "pending"  a dashed outline with the progress given in detail, such as "1 of 2".
  *   "review"   a neutral mark that says the account is under review.
  * detail is one short line shown with the badge.
+ * Only "met" writes BADGE_NAME: a page that shows "pending" or "review" does not contain the name of the badge.
  */
-export function badge(_state: "met" | "pending" | "review", _detail?: string): SafeHtml {
-  throw new Error("not built yet: foundation slice");
+export function badge(state: "met" | "pending" | "review", detail?: string): SafeHtml {
+  const mark = state === "met" ? BADGE_NAME : state === "pending" ? "Not yet" : "Under review";
+  const kind = state === "met" ? "met" : state === "pending" ? "pending" : "review";
+  return h`<div class="badge badge-${kind}"><span class="badge-mark">${mark}</span>${
+    detail ? h`<span class="badge-detail">${detail}</span>` : null
+  }</div>`;
 }
 
 /**
@@ -37,36 +160,139 @@ export function badge(_state: "met" | "pending" | "review", _detail?: string): S
  * and replaces the content of the region. initial is what the server renders now.
  * A failed fetch leaves the old content in place.
  */
-export function poll(_url: string, _everySeconds: number, _initial: SafeHtml): SafeHtml {
-  throw new Error("not built yet: foundation slice");
+export function poll(url: string, everySeconds: number, initial: SafeHtml): SafeHtml {
+  // No space around initial: the script compares what the region shows with the fragment it fetched.
+  return h`<div data-poll="${safeUrl(url)}" data-every="${everySeconds}">${initial}</div>`;
+}
+
+/** A hidden input, for a value a form carries without showing it (a ticket). */
+export function hidden(name: string, value: string): SafeHtml {
+  return h`<input type="hidden" name="${name}" value="${value}">`;
 }
 
 /** A form with one button that posts to action, carrying hidden fields. */
 export function postButton(
-  _action: string,
-  _label: string,
-  _fields?: Record<string, string>,
-  _kind?: "primary" | "quiet" | "danger",
+  action: string,
+  label: string,
+  fields?: Record<string, string>,
+  kind?: ButtonKind,
 ): SafeHtml {
-  throw new Error("not built yet: foundation slice");
+  const inputs = Object.entries(fields ?? {}).map(([name, value]) => hidden(name, value));
+  return h`<form method="post" action="${safeUrl(action)}">${inputs}<button class="${buttonClass(kind)}" type="submit">${label}</button></form>`;
 }
 
 /** A link that looks like a button. */
-export function linkButton(_href: string, _label: string, _kind?: "primary" | "quiet"): SafeHtml {
-  throw new Error("not built yet: foundation slice");
+export function linkButton(href: string, label: string, kind?: "primary" | "quiet"): SafeHtml {
+  return h`<a class="${buttonClass(kind)}" href="${safeUrl(href)}">${label}</a>`;
+}
+
+/** A <form method="post"> around body (fields made with field and hidden), with one submit button under them. */
+export function formPost(action: string, body: SafeHtml, submitLabel: string, kind?: ButtonKind): SafeHtml {
+  return h`<form class="stack" method="post" action="${safeUrl(action)}">${body}<button class="${buttonClass(kind)}" type="submit">${submitLabel}</button></form>`;
+}
+
+/**
+ * A label with a text input. The label wraps the input, so no id is needed and a form may appear twice on a page.
+ * opts: value, placeholder, required, maxLength, type, hint, and min, max, multiline, autocomplete.
+ */
+export function field(label: string, name: string, opts: FieldOptions = {}): SafeHtml {
+  const isLink = opts.type === "url";
+  const shared = h`${opts.required ? raw(" required") : null}${
+    opts.maxLength !== undefined ? h` maxlength="${opts.maxLength}"` : null
+  }${opts.placeholder !== undefined ? h` placeholder="${opts.placeholder}"` : null}${
+    opts.autocomplete !== undefined ? h` autocomplete="${opts.autocomplete}"` : null
+  }`;
+  const control = opts.multiline
+    ? h`<textarea name="${name}" rows="3"${shared}>${opts.value ?? ""}</textarea>`
+    : h`<input type="${isLink ? "text" : (opts.type ?? "text")}" name="${name}" value="${opts.value ?? ""}"${shared}${
+        isLink ? raw(' inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false"') : null
+      }${opts.min !== undefined ? h` min="${opts.min}"` : null}${opts.max !== undefined ? h` max="${opts.max}"` : null}>`;
+  return h`<label class="field"><span class="field-label">${label}</span>${control}${
+    opts.hint ? h`<span class="hint">${opts.hint}</span>` : null
+  }</label>`;
 }
 
 /** A QR code with one line under it. The QR is as wide as the column on a phone and large on the host's screen. */
-export function qrBlock(_qr: SafeHtml, _caption: string): SafeHtml {
-  throw new Error("not built yet: foundation slice");
+export function qrBlock(qr: SafeHtml, caption: string): SafeHtml {
+  return h`<figure class="qr-block"><div class="qr-card">${qr}</div><figcaption>${caption}</figcaption></figure>`;
+}
+
+const MAP_WIDTH = 480;
+const MAP_HEIGHT = 300;
+const MAP_LABELS_UP_TO = 24;
+
+/**
+ * The map of a room as SVG: one dot per node, one line per edge. An edge that names an unknown id is left out.
+ * People stand on a ring. A single root (the host) stands in the middle. Names are shown for up to 24 people;
+ * beyond that the map shows only the dots (a name is still the dot's title).
+ */
+export function roomMap(nodes: MapNode[], edges: Array<[string, string]>): SafeHtml {
+  const cx = MAP_WIDTH / 2;
+  const cy = MAP_HEIGHT / 2;
+  const roots = nodes.filter((node) => node.root);
+  const middle = roots.length === 1 || nodes.length === 1 ? (roots[0] ?? nodes[0]) : undefined;
+  const ring = nodes.filter((node) => node !== middle);
+  const round = (value: number): number => Math.round(value * 10) / 10;
+
+  const places = new Map<string, { x: number; y: number; dx: number; dy: number }>();
+  if (middle) places.set(middle.id, { x: cx, y: cy, dx: 0, dy: 1 });
+  ring.forEach((node, index) => {
+    const angle = (2 * Math.PI * index) / ring.length - Math.PI / 2;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    places.set(node.id, { x: round(cx + 130 * dx), y: round(cy + 100 * dy), dx, dy });
+  });
+
+  const lines = edges.map(([from, to]) => {
+    const a = places.get(from);
+    const b = places.get(to);
+    if (!a || !b || from === to) return null;
+    return h`<line class="map-edge" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`;
+  });
+
+  const showLabels = nodes.length <= MAP_LABELS_UP_TO;
+  const dots = nodes.map((node) => {
+    const place = places.get(node.id);
+    if (!place) return null;
+    const name = node.label.length > 14 ? `${node.label.slice(0, 13)}…` : node.label;
+    // A name sits outside the ring: to the side of a dot on the left or right, above or below one at the top or bottom.
+    const side = Math.abs(place.dx) > 0.35;
+    const anchor = !side ? "middle" : place.dx > 0 ? "start" : "end";
+    const x = round(place.x + (side ? Math.sign(place.dx) * 12 : 0));
+    const y = round(place.y + (side ? 4 : place.dy < 0 ? -13 : 21));
+    return h`<circle class="${node.root ? "map-node map-root" : "map-node"}" cx="${place.x}" cy="${place.y}" r="${node.root ? 9 : 7}"><title>${node.label}</title></circle>${
+      showLabels ? h`<text class="map-label" x="${x}" y="${y}" text-anchor="${anchor}">${name}</text>` : null
+    }`;
+  });
+
+  return h`<svg class="map" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${MAP_WIDTH} ${MAP_HEIGHT}" role="img" aria-label="The room: one dot for each person, one line for each pair who met">${lines}${dots}</svg>`;
+}
+
+const TORONTO = "America/Toronto";
+const DATE_PARTS = new Intl.DateTimeFormat("en-US", { timeZone: TORONTO, day: "numeric", month: "long", year: "numeric" });
+const TIME_PARTS = new Intl.DateTimeFormat("en-US", {
+  timeZone: TORONTO,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function partsOf(format: Intl.DateTimeFormat, seconds: number): Record<string, string> {
+  const parts: Record<string, string> = {};
+  for (const part of format.formatToParts(new Date(seconds * 1000))) parts[part.type] = part.value;
+  return parts;
 }
 
 /** A date for people: "6 December 2026", in the time zone of Toronto (America/Toronto). */
-export function formatDate(_seconds: number): string {
-  throw new Error("not built yet: foundation slice");
+export function formatDate(seconds: number): string {
+  const parts = partsOf(DATE_PARTS, seconds);
+  return `${parts.day} ${parts.month} ${parts.year}`;
 }
 
 /** A time of day for people: "19:42", Toronto time. */
-export function formatTime(_seconds: number): string {
-  throw new Error("not built yet: foundation slice");
+export function formatTime(seconds: number): string {
+  const parts = partsOf(TIME_PARTS, seconds);
+  // Some engines write midnight as 24.
+  const hour = parts.hour === "24" ? "00" : (parts.hour ?? "").padStart(2, "0");
+  return `${hour}:${(parts.minute ?? "").padStart(2, "0")}`;
 }

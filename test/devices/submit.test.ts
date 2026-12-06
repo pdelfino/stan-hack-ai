@@ -183,6 +183,39 @@ describe("a link ticket is good for one use", () => {
     expect(await everyRow(app)).toEqual(before);
   });
 
+  it("a used ticket cannot be dressed up as a new one", async () => {
+    const app = await makeApp();
+    const ana = await app.addPerson({ name: "Ana" });
+    const ticket = await ticketFor(app, ana.cookie);
+    expect((await app.request("/link", { form: { ticket } })).status).toBe(303);
+    const before = await everyRow(app);
+
+    const parts = ticket.split(".") as [string, string, string, string, string];
+    const withoutLast = ticket.slice(0, -1);
+    const spellings = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"];
+    const dressed = [
+      ` ${ticket} `,
+      `${ticket}\n`,
+      `${ticket}=`,
+      `${ticket}==`,
+      `${ticket}.`,
+      ticket.toUpperCase(),
+      [parts[0], `0${parts[1]}`, parts[2], parts[3], parts[4]].join("."),
+      [parts[0], parts[1].toUpperCase(), parts[2], parts[3], parts[4]].join("."),
+      [parts[0], parts[1], parts[2], parts[3], parts[4].replace(/-/g, "+").replace(/_/g, "/")].join("."),
+      // The last of the 22 characters holds 2 bits of the signature and 4 spare ones: every other spelling of it.
+      ...spellings.filter((character) => character !== ticket.at(-1)).map((character) => withoutLast + character),
+    ];
+    expect(dressed.length).toBeGreaterThan(70);
+    for (const again of dressed) {
+      const res = await app.request("/link", { form: { ticket: again } });
+      expect(res.status, JSON.stringify(again)).toBe(400);
+      expect(res.headers.getSetCookie(), JSON.stringify(again)).toEqual([]);
+    }
+    expect(await everyRow(app)).toEqual(before);
+    expect(await keysOf(app)).toHaveLength(1);
+  });
+
   it("two scans in the same second share one ticket and make one key, a scan one second later makes its own", async () => {
     const app = await makeApp();
     const ana = await app.addPerson({ name: "Ana" });

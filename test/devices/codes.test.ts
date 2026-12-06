@@ -98,6 +98,21 @@ describe("a link code and its ticket", () => {
     }
   });
 
+  it("a signature has one spelling: no other last character passes, so a ticket has one signature to spend", async () => {
+    // 22 characters hold 132 bits and the signature has 128: the last character has 4 spare bits.
+    const spellings = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"];
+    for (const kind of LINK_KINDS) {
+      const code = await signCode(TEST_SECRET, claims(kind));
+      let accepted = 0;
+      for (const character of spellings) {
+        const result = await verifyCode(TEST_SECRET, code.slice(0, -1) + character, fresh(kind));
+        if (result.ok) accepted += 1;
+        else expect(result.reason).toBe("bad_signature");
+      }
+      expect(accepted).toBe(1);
+    }
+  });
+
   it("works with ids as newId makes them", async () => {
     const personId = newId();
     const code = await signCode(TEST_SECRET, { kind: "link", eventId: "", personId, iat: NOW });

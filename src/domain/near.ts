@@ -50,29 +50,48 @@ export async function readNear(db: Db, stampId: string, meId: string): Promise<N
   };
 }
 
-/** Stores my token for this stamp. A second one replaces the first. */
-export async function saveToken(db: Db, stampId: string, personId: string, token: string, now: number): Promise<void> {
-  await db.run(
-    `INSERT INTO stamp_near (stamp_id, person_id, token, cm, updated_at) VALUES (?, ?, ?, NULL, ?)
+/**
+ * The WHERE of a write to stamp_near: the stamp still exists and the person is one of its two people.
+ * The route reads the stamp first, but "This is not who I met" can delete it before the write. The rule is in the
+ * write itself, so the write then changes nothing (instead of failing on the foreign key). Three values: the stamp
+ * and the person twice.
+ */
+const STAMP_STILL_THERE = "WHERE EXISTS (SELECT 1 FROM stamps WHERE id = ? AND (a_id = ? OR b_id = ?))";
+
+/** Stores my token for this stamp. A second one replaces the first. False when the stamp is gone: nothing written. */
+export async function saveToken(db: Db, stampId: string, personId: string, token: string, now: number): Promise<boolean> {
+  const { changes } = await db.run(
+    `INSERT INTO stamp_near (stamp_id, person_id, token, cm, updated_at) SELECT ?, ?, ?, NULL, ? ${STAMP_STILL_THERE}
      ON CONFLICT (stamp_id, person_id) DO UPDATE SET token = excluded.token, updated_at = excluded.updated_at`,
     stampId,
     personId,
     token,
     now,
+    stampId,
+    personId,
+    personId,
   );
+  return changes > 0;
 }
 
-/** Stores my distance for this stamp. The smallest one I ever sent is kept. */
-export async function saveCm(db: Db, stampId: string, personId: string, cm: number, now: number): Promise<void> {
-  await db.run(
-    `INSERT INTO stamp_near (stamp_id, person_id, token, cm, updated_at) VALUES (?, ?, NULL, ?, ?)
+/**
+ * Stores my distance for this stamp. The smallest one I ever sent is kept.
+ * False when the stamp is gone: nothing written.
+ */
+export async function saveCm(db: Db, stampId: string, personId: string, cm: number, now: number): Promise<boolean> {
+  const { changes } = await db.run(
+    `INSERT INTO stamp_near (stamp_id, person_id, token, cm, updated_at) SELECT ?, ?, NULL, ?, ? ${STAMP_STILL_THERE}
      ON CONFLICT (stamp_id, person_id) DO UPDATE SET
        cm = MIN(COALESCE(stamp_near.cm, excluded.cm), excluded.cm), updated_at = excluded.updated_at`,
     stampId,
     personId,
     cm,
     now,
+    stampId,
+    personId,
+    personId,
   );
+  return changes > 0;
 }
 
 /**

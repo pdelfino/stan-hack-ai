@@ -105,6 +105,45 @@ describe("filterNote still removes a link the model adds", () => {
     expect(out.toLowerCase()).not.toContain(gone.toLowerCase());
   });
 
+  // A path or a query glued to the typed word makes it a link again: the link filter takes the word, as it did
+  // before the word was protected. What it leaves of the path or the query ("?ref") is not a link; a symbol it
+  // leaves ("=") drops the sentence.
+  it.each([
+    ["a path that starts with a dash", "Stan.store/-ana", "/-ana"],
+    ["a path in brackets", "Stan.store/(ana)", "(ana"],
+    ["a query", "Stan.store?ref", "stan.store"],
+    ["a colon and a path", "Stan.store:/x", "stan.store"],
+    ["an escaped path", "Stan.store/%41na", "%41na"],
+    ["a path that starts with &", "Stan.store/&x", "&x"],
+    ["a fragment", "Stan.store#ana", "stan.store"],
+    ["a percent sign", "Stan.store%2Fana", "stan.store"],
+    ["an ampersand", "Stan.store&ref=1", "stan.store"],
+    ["an equals sign", "Stan.store=ana", "stan.store"],
+  ])("removes the typed word with %s glued to it", (_label, link, gone) => {
+    const out = filterNote(`Ana sells her cooking videos, visit ${link} today.`, f);
+    expect(out.toLowerCase()).not.toContain("stan.store");
+    expect(out.toLowerCase()).not.toContain(gone.toLowerCase());
+  });
+
+  it("removes a typed short link when the model adds to its path", async () => {
+    const g = facts({ noteRaw: "Ana sells her cooking videos on bit.ly/ana" });
+    expect(filterNote("Ana sells her cooking videos, visit bit.ly/ana/-x today.", g)).toBe(
+      "Ana sells her cooking videos, visit today.",
+    );
+    const out = await note(g, "I met Ana in person at HackAI Toronto. Ana sells her cooking videos on bit.ly/ana/-x.");
+    expect(out.text).not.toContain("bit.ly");
+  });
+
+  it.each([
+    ["a full stop", "Ana sells her cooking videos on Stan.store."],
+    ["a comma", "Ana sells her cooking videos on Stan.store, she said."],
+    ["a colon", "Ana sells her cooking videos on Stan.store: all of them."],
+    ["a question mark", "Did you know Ana sells her cooking videos on Stan.store?"],
+    ["a bracket", "Ana sells her cooking videos (on Stan.store)."],
+  ])("keeps the typed word followed by %s", (_label, draft) => {
+    expect(filterNote(draft, f)).toBe(draft);
+  });
+
   it("removes a link the model adds next to the typed word, and keeps the word", () => {
     const out = filterNote("Ana sells her cooking videos on Stan.store, see bit.ly/abc now.", f);
     expect(out).toBe("Ana sells her cooking videos on Stan.store, see now.");
@@ -157,7 +196,7 @@ describe("splitSentences", () => {
     expect(splitSentences(text)).toEqual(parts);
   });
 
-  it("still splits after an ordinary word, a lower case abbreviation or a word that only ends like one", () => {
+  it("splits after an ordinary word, a lower case word from the list or a word that only ends like one, and not after Dr", () => {
     expect(splitSentences("She said no. Then she left. Ask the Dr. Okay")).toEqual([
       "She said no.",
       "Then she left.",

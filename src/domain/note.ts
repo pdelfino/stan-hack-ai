@@ -227,8 +227,10 @@ function protectedInputs(facts: NoteFacts): string[] {
 /**
  * Replaces each protected input found in the draft (without case, any run of spaces for a space) by a mark that
  * the link removal and the split leave alone. A match must stand on its own: not glued to a letter, a digit or a
- * dot, not after "/", ":", "@" or "#", and not followed by a "/", ":" or "." that goes on into a word. So
- * "https://stan.store/x", "evil.Stan.store" and "Stan.store/x" are still links the model added, and still removed.
+ * dot, not after "/", ":", "@", "#", "?", "%", "&" or "=", not followed by a "/", ":", "?", "#", "%", "&" or "="
+ * with anything but a space after it, and not followed by a "." that goes on into a word. So
+ * "https://stan.store/x", "evil.Stan.store", "Stan.store/-x" and "Stan.store?ref" are still links the model added,
+ * and still removed; "on Stan.store." and "on Stan.store, she" keep the word.
  * restore puts back the input as the person typed it.
  */
 function protectInputs(text: string, facts: NoteFacts): { text: string; restore: (s: string) => string } {
@@ -239,7 +241,7 @@ function protectInputs(text: string, facts: NoteFacts): { text: string; restore:
     if (i > 0xff) return;
     const body = escapeRegExp(input).replace(/ +/g, "\\s+");
     const pattern = new RegExp(
-      `(?<![\\p{L}\\p{M}\\p{N}_.\\/:@#\\\\-])${body}(?![\\p{L}\\p{M}\\p{N}_@-]|[./:][\\p{L}\\p{M}\\p{N}])`,
+      `(?<![\\p{L}\\p{M}\\p{N}_.\\/:@#?%&=\\\\-])${body}(?![\\p{L}\\p{M}\\p{N}_@-]|[/:?#%&=]\\S|\\.[\\p{L}\\p{M}\\p{N}])`,
       "giu",
     );
     out = out.replace(pattern, `${MARK_OPEN}${String.fromCharCode(MARK_INDEX + i)}${MARK_CLOSE}`);

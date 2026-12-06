@@ -14,6 +14,7 @@ import {
   STAMPS_PER_HOUR,
   TICKET_MAX_AGE_SECONDS,
 } from "../config";
+import { nearSentence, readNear, shownMetres } from "../domain/near";
 import { getCountingStamp, getEvent } from "../domain/read";
 import * as stamps from "../domain/stamps";
 import { type BadgeState, badgeState } from "../domain/trust";
@@ -197,7 +198,7 @@ interface StampView {
 
 /**
  * The stamp as one of its two people sees it now. Null for anyone else, and for a stamp that does not exist.
- * The same number of queries whatever the two people have: three while it is pending, seven once it is complete.
+ * The same number of queries whatever the two people have: four while it is pending, eight once it is complete.
  */
 async function stampView(ctx: Ctx, stampId: string): Promise<StampView | null> {
   const me = ctx.me;
@@ -223,6 +224,9 @@ async function stampView(ctx: Ctx, stampId: string): Promise<StampView | null> {
     // Complete, but it expired, or a check-in or a person of it was removed since.
     fragment = h`<p class="notice">${NO_LONGER_COUNTS}</p>`;
   }
+  // The distance the two phones measured, when both did and both are close (src/domain/near.ts). Never a condition.
+  const metres = shownMetres(await readNear(ctx.db, stamp.id, me.id));
+  if (metres !== null) fragment = h`${fragment}<p class="muted">${nearSentence(metres)}</p>`;
   return { stamp, other, event, fragment };
 }
 

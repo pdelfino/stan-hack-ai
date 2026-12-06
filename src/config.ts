@@ -62,5 +62,11 @@ export const DEFAULT_NOTE_MODEL = "anthropic/claude-sonnet-5.5";
 export const DEFAULT_NOTE_EFFORT = "low";
 export const NOTE_TIMEOUT_MS = 6000;
 
+/** The two phones of a stamp may swap tokens and send a distance only this long after the stamp was started. */
+export const NEAR_WINDOW_SECONDS = 300;
+
+/** A distance is shown next to a stamp only when both phones measured at most this many centimetres. */
+export const NEAR_MAX_CM = 300;
+
 export const COOKIE_NAME = "thomas_key";
 export const COOKIE_MAX_AGE_SECONDS = 365 * 24 * 3600;

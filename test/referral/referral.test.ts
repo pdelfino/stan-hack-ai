@@ -329,6 +329,108 @@ describe("GET /r/:slug: the public page", () => {
   });
 });
 
+/** Tags removed, the escaper's entities turned back, spaces collapsed. */
+function textOf(html: string): string {
+  return unescapeAttr(html.replace(/<[^>]*>/g, " "))
+    .replace(/\s+/g, " ")
+    .replace(/ \./g, ".")
+    .trim();
+}
+
+/** The text of <main>. The footer, which always states the claim, is left out. */
+function mainText(html: string): string {
+  return textOf(html.slice(html.indexOf("<main"), html.indexOf("</main>")));
+}
+
+function h1Of(html: string): string {
+  return textOf(html.match(/<h1>[\s\S]*?<\/h1>/)?.[0] ?? "");
+}
+
+function titleOf(html: string): string {
+  return unescapeAttr(html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "");
+}
+
+describe("GET /r/:slug: the headline follows the stamp, and the review", () => {
+  const claimed = `Ana Souza and Bo Chen ${CLAIM}.`;
+  const wrote = "Ana Souza wrote about Bo Chen.";
+
+  it("counting: states the claim in the headline and the title, and offers the button", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    const html = await (await r.app.request(`/r/${row.slug}`)).text();
+    expect(h1Of(html)).toBe(claimed);
+    expect(titleOf(html)).toContain("Ana Souza and Bo Chen");
+    expect(html).toContain(`href="/r/${row.slug}/go"`);
+    expect(html).not.toContain("badge-review");
+    expect(mainText(html)).not.toContain("no longer counts");
+  });
+
+  it("removed at the door by the host: no claim in the headline or the title, and no offer", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    const res = await r.app.request(`/e/${r.event.id}/host/remove`, { as: r.host.cookie, form: { person: r.bo.person.id } });
+    expect(res.status).toBeLessThan(400);
+    const html = await (await r.app.request(`/r/${row.slug}`)).text();
+    expect(h1Of(html)).toBe(wrote);
+    expect(mainText(html)).not.toContain(CLAIM);
+    expect(titleOf(html)).toContain("Ana Souza wrote about Bo Chen");
+    expect(html).toContain('og:title" content="Ana Souza wrote about Bo Chen');
+    expect(mainText(html)).toContain("This meeting no longer counts.");
+    expect(html).not.toContain(`/r/${row.slug}/go`);
+  });
+
+  it("faded after its time: no claim in the headline or the title, and no offer", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    r.app.clock.now += STAMP_TTL_SECONDS + 1;
+    const html = await (await r.app.request(`/r/${row.slug}`)).text();
+    expect(h1Of(html)).toBe(wrote);
+    expect(mainText(html)).not.toContain(CLAIM);
+    expect(titleOf(html)).toContain("Ana Souza wrote about Bo Chen");
+    expect(mainText(html)).toContain("This meeting no longer counts.");
+    expect(html).not.toContain(`/r/${row.slug}/go`);
+  });
+
+  it("subject under review: the review mark of /p/, the sentence, no button, and the offer goes to the subject's page", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    await r.app.db.run(
+      "INSERT INTO flags (person_id, score, reason, run_at) VALUES (?, ?, ?, ?)",
+      r.bo.person.id,
+      0.9,
+      "test",
+      r.app.clock.now,
+    );
+    const profile = await (await r.app.request(`/p/${r.bo.person.slug}`)).text();
+    expect(profile).toContain("badge-review");
+    const html = await (await r.app.request(`/r/${row.slug}`)).text();
+    expect(html).toContain("badge-review");
+    expect(mainText(html)).toContain("Under review");
+    expect(mainText(html)).toContain("Bo Chen's account is under review.");
+    expect(html).not.toContain(`/r/${row.slug}/go`);
+    expect(html).not.toContain("See Bo Chen on stan.store");
+    const go = await r.app.request(`/r/${row.slug}/go`);
+    expect(go.headers.get("location")).toBe(`/p/${r.bo.person.slug}`);
+    expect(await visits(r.app, "click_offer")).toBe(0);
+  });
+
+  it("a flag on the author alone changes nothing on the page", async () => {
+    const r = await room();
+    const row = await anaWrites(r);
+    await r.app.db.run(
+      "INSERT INTO flags (person_id, score, reason, run_at) VALUES (?, ?, ?, ?)",
+      r.ana.person.id,
+      0.9,
+      "test",
+      r.app.clock.now,
+    );
+    const html = await (await r.app.request(`/r/${row.slug}`)).text();
+    expect(h1Of(html)).toBe(claimed);
+    expect(html).not.toContain("badge-review");
+    expect(html).toContain(`href="/r/${row.slug}/go"`);
+  });
+});
+
 describe("GET /r/:slug/go: the offer", () => {
   it("writes one click_offer and redirects with 302 to the stored link", async () => {
     const r = await room();

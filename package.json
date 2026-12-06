@@ -11,6 +11,7 @@
     "test": "vitest run",
     "eval": "tsx eval/run.ts",
     "smoke": "tsx scripts/smoke.ts",
+    "lab": "tsx scripts/lab-picture.ts",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

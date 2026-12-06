@@ -1,4 +1,4 @@
-.PHONY: ci lint typecheck test eval smoke dev deploy migrate-local migrate-remote root
+.PHONY: ci lint typecheck test eval smoke dev deploy migrate-local migrate-remote root lab
 
 # The merge gate. Every slice passes this before it lands.
 ci: lint typecheck test
@@ -19,6 +19,10 @@ eval:
 # One whole pass through a running app: BASE_URL=https://... make smoke
 smoke:
 	npx tsx scripts/smoke.ts
+
+# Draws the picture of the lab page again (src/ui/lab-picture.ts) from the made-up room of make eval.
+lab:
+	npx tsx scripts/lab-picture.ts
 
 dev: migrate-local
 	npx wrangler dev

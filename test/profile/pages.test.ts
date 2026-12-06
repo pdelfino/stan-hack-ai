@@ -278,6 +278,20 @@ describe("GET /p/:slug, the door and the stamps to a host", () => {
     expect(visibleText((await page(app, `/p/${ana.slug}`)).html)).not.toContain("at the door");
   });
 
+  it("a host the operator removed is no longer where trust starts, and a chain through that host is no chain", async () => {
+    const { app, host, ana, event, cookies } = await room();
+    await app.addStamp(event.id, ana.id, host.id);
+    expect(visibleText((await page(app, `/p/${host.slug}`)).html)).toContain("A host: trust starts here.");
+    await app.db.run("UPDATE people SET removed_at = ? WHERE id = ?", app.clock.now, host.id);
+    for (const as of [undefined, cookies.ana]) {
+      expect(visibleText((await page(app, `/p/${host.slug}`, as)).html)).not.toContain("trust starts here");
+      expect(visibleText((await page(app, `/p/${ana.slug}`, as)).html)).not.toMatch(/steps? from a host/);
+    }
+    expect(visibleText((await page(app, "/me", cookies.ana)).html)).toContain(
+      "No chain of stamps links you to a host yet.",
+    );
+  });
+
   it("a host's page is unchanged: trust starts here, no door sentence, no steps through stamps", async () => {
     const { app, host, ana, event, cookies } = await room();
     await app.addStamp(event.id, ana.id, host.id);
@@ -339,6 +353,15 @@ describe("GET /me", () => {
     expect(html).toContain('action="/me"');
     // The host was only at the door: not a person I met.
     expect(html).not.toContain(`href="/p/${host.slug}"`);
+  });
+
+  it("does not list an event the host removed me from, and still lists it for the others", async () => {
+    const { app, ana, event, cookies } = await room();
+    expect((await page(app, "/me", cookies.ana)).html).toContain(`href="/e/${event.id}"`);
+    const res = await app.request(`/e/${event.id}/host/remove`, { as: cookies.host, form: { person: ana.id } });
+    expect(res.status).toBe(303);
+    expect((await page(app, "/me", cookies.ana)).html).not.toContain(`href="/e/${event.id}"`);
+    expect((await page(app, "/me", cookies.bruno)).html).toContain(`href="/e/${event.id}"`);
   });
 
   it("does not list an event that has closed", async () => {

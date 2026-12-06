@@ -343,6 +343,21 @@ describe("removing a person", () => {
     expect(html).toContain("Removed");
   });
 
+  it("removing the same guest a second time keeps the time of the first removal", async () => {
+    const app = await makeApp();
+    const host = await app.addPerson({ root: true });
+    const event = await app.addEvent(host.person.id);
+    const ana = await app.addPerson({ name: "Ana" });
+    await app.addCheckin(event.id, ana.person.id);
+    app.clock.now += 10;
+    const first = app.clock.now;
+    expect((await app.request(`/e/${event.id}/host/remove`, { as: host.cookie, form: { person: ana.person.id } })).status).toBe(303);
+    app.clock.now += 60;
+    const again = await app.request(`/e/${event.id}/host/remove`, { as: host.cookie, form: { person: ana.person.id } });
+    expect(again.status).toBe(303);
+    expect((await checkinRow(app, event.id, ana.person.id))?.removed_at).toBe(first);
+  });
+
   it("does not let the host remove themselves", async () => {
     const app = await makeApp();
     const host = await app.addPerson({ root: true });
